@@ -124,6 +124,19 @@ export default defineConfig(({ mode }) => {
         configurePreviewServer: (server) => attachNovncProxy(server, resolveScreenProxySecret()),
       },
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          // React changes far less often than the app, so it keeps its own long-lived file.
+          manualChunks: (id) =>
+            /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:react|react-dom|scheduler|react-router|react-router-dom|@tanstack\/[^/]+)\//.test(
+              id,
+            )
+              ? "react"
+              : undefined,
+        },
+      },
+    },
     server: {
       host: "127.0.0.1",
       port: webPort,

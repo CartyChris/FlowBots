@@ -77,7 +77,7 @@ async function completeOnboarding(page: Page, answers: string[]) {
     await page.locator("label:has-text('Name') input").fill("Chief");
     await page.getByRole("button", { name: "Continue" }).click();
     for (const answer of answers) await page.getByText(answer, { exact: true }).click();
-    await page.getByRole("button", { name: "Open Rakazo" }).click();
+    await page.getByRole("button", { name: "Open FlowBots" }).click();
   }
   await page.waitForURL(/\/app/);
   await expect(page.getByText("Chief").first()).toBeVisible();

@@ -68,9 +68,9 @@ export function HarnessesOverlay({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-[rgba(4,4,5,.68)] p-8">
-      <div className="flex h-[780px] w-[1040px] max-w-full flex-col overflow-hidden rounded-[26px] border border-[#26262A] bg-[#141416] shadow-[0_40px_100px_rgba(0,0,0,.58)]">
-        <div className="flex items-start justify-between border-b border-[#202023] px-8 py-6">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-[rgba(4,4,5,.68)] md:p-8">
+      <div className="flex h-full w-full md:h-[780px] md:max-h-full md:w-[1040px] max-w-full flex-col overflow-hidden md:rounded-[26px] md:border border-[#26262A] bg-[#141416] shadow-[0_40px_100px_rgba(0,0,0,.58)]">
+        <div className="flex items-start justify-between border-b border-[#202023] px-5 md:px-8 py-6">
           <div>
             <h2 className="text-2xl font-medium text-[#F1F1F2]">Harness Center</h2>
             <p className="mt-1 text-[13.5px] text-[#7A7A80]">
@@ -89,7 +89,7 @@ export function HarnessesOverlay({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div className="rk-scroll flex-1 overflow-y-auto px-8 py-6">
+        <div className="rk-scroll flex-1 overflow-y-auto px-5 md:px-8 py-6">
           {error ? <p className="mb-4 text-sm text-[#D85C60]">{error}</p> : null}
 
           <div className="grid gap-3 md:grid-cols-2">
@@ -188,7 +188,7 @@ export function HarnessesOverlay({ onClose }: { onClose: () => void }) {
           </section>
         </div>
 
-        <div className="flex justify-between border-t border-[#202023] px-8 py-4">
+        <div className="flex justify-between border-t border-[#202023] px-5 md:px-8 py-4">
           <p className="text-[12px] text-[#626268]">
             CLI-owned authentication stays in the tool that created it.
           </p>

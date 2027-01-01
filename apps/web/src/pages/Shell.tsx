@@ -1,4 +1,3 @@
-import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type {
   Bot,
   ComputerStatus,
@@ -10,17 +9,12 @@ import type {
 } from "@rakazo/contracts";
 import {
   abortableDelay,
-  applyBotRoleInstructions,
-  BOT_ROLE_PRESETS,
-  type BotRolePreset,
-  botRoleSelection,
   cronFromPreset,
   defaultCronPreset,
   formatCron,
   presetFromCron,
 } from "@rakazo/core";
 import {
-  BOT_AVATAR_FACE_CHOICES,
   BotAvatar,
   type BotAvatarState,
   Button,
@@ -28,9 +22,23 @@ import {
   botWorkStateForTool,
   type SemanticBotWorkState,
 } from "@rakazo/ui-web";
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  lazy,
+  type SetStateAction,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { authClient } from "../lib/auth";
+import { advanceSeen, loadSeen, saveSeen, unreadBotIds } from "../lib/chat-storage";
+import { readFilesAsText } from "../lib/files";
+import { keepIfSame, usePolling } from "../lib/polling";
+import { openBotTool } from "../lib/quick-switch";
 import { rpc } from "../lib/rpc";
 import {
   mergeThreadSnapshot,
@@ -38,17 +46,54 @@ import {
   reduceComputerStatus,
   reduceThreadSnapshot,
 } from "../lib/thread-events";
+import { listTime } from "../lib/time";
+import { useDraft } from "../lib/use-draft";
+import { useStickToEnd } from "../lib/use-stick-to-end";
+import type { PaletteItem } from "./CommandPalette";
+import { Composer } from "./Composer";
 import { ComposerActions } from "./ComposerActions";
-import { GroupChatEditor } from "./GroupChatEditor";
-import { HarnessesOverlay } from "./HarnessesOverlay";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { HostComputerPrompt } from "./HostComputerPrompt";
-import { McpOverlay } from "./McpOverlay";
-import { MessageReactions } from "./MessageReactions";
-import { ModelSettingsOverlay } from "./ModelSettingsOverlay";
-import { PluginsOverlay } from "./PluginsOverlay";
-import { RoutineSchedule } from "./RoutineSchedule";
 import { VoiceControls } from "./VoiceControls";
 import { WindowChrome } from "./WindowChrome";
+
+// The chat itself starts loading at once, in parallel with the session, not after it.
+const messageList = import("./MessageList");
+const MessageList = lazy(() => messageList);
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((module) => ({ default: module.CommandPalette })),
+);
+const BotSettings = lazy(() =>
+  import("./BotForms").then((module) => ({ default: module.BotSettings })),
+);
+const CreateBotForm = lazy(() =>
+  import("./BotForms").then((module) => ({ default: module.CreateBotForm })),
+);
+const GroupChatEditor = lazy(() =>
+  import("./GroupChatEditor").then((module) => ({ default: module.GroupChatEditor })),
+);
+const HarnessesOverlay = lazy(() =>
+  import("./HarnessesOverlay").then((module) => ({ default: module.HarnessesOverlay })),
+);
+const McpOverlay = lazy(() =>
+  import("./McpOverlay").then((module) => ({ default: module.McpOverlay })),
+);
+const ModelSettingsOverlay = lazy(() =>
+  import("./ModelSettingsOverlay").then((module) => ({ default: module.ModelSettingsOverlay })),
+);
+const PluginsOverlay = lazy(() =>
+  import("./PluginsOverlay").then((module) => ({ default: module.PluginsOverlay })),
+);
+const RoutineSchedule = lazy(() =>
+  import("./RoutineSchedule").then((module) => ({ default: module.RoutineSchedule })),
+);
+
+const NO_MESSAGES: ThreadMessage[] = [];
+const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const ACTIVE_RUN = ["running", "queued", "leased"];
+const ICON_BUTTON =
+  "grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-[#9A9AA0] hover:bg-[#1B1B1E] hover:text-[#ECECEE]";
 
 type Panel = "computer" | "settings" | "routine" | "create" | null;
 
@@ -61,7 +106,6 @@ export function ShellPage() {
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [snapshot, setSnapshot] = useState<ThreadSnapshot | null>(null);
-  const [draft, setDraft] = useState("");
   const [panel, setPanel] = useState<Panel>(null);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routinesBotId, setRoutinesBotId] = useState<string | null>(null);
@@ -92,7 +136,16 @@ export function ShellPage() {
   } | null>(null);
   const autoBooted = useRef<string | null>(null);
   const expandedHistoryThread = useRef<string | null>(null);
-  const messageScroll = useRef<HTMLDivElement>(null);
+  const snapshots = useRef(new Map<string, ThreadSnapshot>());
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [needsModel, setNeedsModel] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingMessage | null>(null);
+  const unsent = useRef<{ botId: string; text: string; nonce: string } | null>(null);
+  const [seen, setSeen] = useState(loadSeen);
+  const listedBefore = useRef(false);
 
   const routeBotIdRef = useRef<string | undefined>(botId);
   routeBotIdRef.current = botId;
@@ -100,12 +153,20 @@ export function ShellPage() {
   const activeBotIdRef = useRef<string | undefined>(active?.id);
   activeBotIdRef.current = active?.id;
   const activeRoutines = routinesBotId === active?.id ? routines : [];
-  const latestBotReply = latestThreadBotReply(snapshot?.messages ?? []);
+  const [draft, setDraft] = useDraft(active?.id);
+  // A chat never shows another bot's messages while its own are still loading.
+  const thread = snapshot && snapshot.botId === active?.id ? snapshot : null;
+  const latestBotReply = latestThreadBotReply(thread?.messages ?? []);
+  const scroll = useStickToEnd(active?.id);
+  const running = Boolean(thread?.run && ACTIVE_RUN.includes(thread.run.status));
+  const waitingToShow = visiblePending(pending, active?.id, thread?.messages ?? []);
+  const unread = useMemo(() => unreadBotIds(seen, bots, active?.id), [seen, bots, active?.id]);
 
   async function refreshBots() {
     const [list, nextGroups] = await Promise.all([rpc.bots.list(), rpc.groupChats.list()]);
-    setBots(list);
-    setGroups(nextGroups);
+    setBots((current) => keepIfSame(current, list));
+    setGroups((current) => keepIfSame(current, nextGroups));
+    setLoadError(null);
     if (list.length === 0) {
       navigate("/onboarding", { replace: true });
       return;
@@ -117,37 +178,30 @@ export function ShellPage() {
   }
 
   async function refreshThread(id: string) {
-    const scrollElement = messageScroll.current;
-    const stickToEnd =
-      !scrollElement ||
-      scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight < 80;
     const [snap, nextRoutines] = await Promise.all([
       rpc.threads.get({ botId: id }),
       rpc.routines.list({ botId: id }),
     ]);
     if (activeBotIdRef.current !== id) return snap;
     setSnapshot((prev) =>
-      mergeThreadSnapshot(prev, snap, expandedHistoryThread.current === snap.threadId),
+      keepIfSame(
+        prev,
+        mergeThreadSnapshot(prev, snap, expandedHistoryThread.current === snap.threadId),
+      ),
     );
-    setComputer(snap.computer);
-    setRoutines(nextRoutines);
+    setComputer((current) => keepIfSame(current, snap.computer));
+    setRoutines((current) => keepIfSame(current, nextRoutines));
     setRoutinesBotId(id);
     if (panel === "computer" || computerOpen) {
       const screen = await rpc.computer.screenUrl({ botId: id }).catch(() => ({ url: null }));
       if (activeBotIdRef.current === id) setScreenUrl(screen.url);
-    }
-    if (stickToEnd) {
-      window.requestAnimationFrame(() => {
-        const element = messageScroll.current;
-        if (element) element.scrollTop = element.scrollHeight;
-      });
     }
     return snap;
   }
 
   async function loadOlderMessages() {
     if (!active || snapshot?.olderCursor == null || loadingOlder) return;
-    const scrollElement = messageScroll.current;
+    const scrollElement = scroll.viewport.current;
     const previousHeight = scrollElement?.scrollHeight ?? 0;
     setLoadingOlder(true);
     try {
@@ -158,7 +212,7 @@ export function ShellPage() {
       expandedHistoryThread.current = page.threadId;
       setSnapshot((prev) => prependThreadMessagePage(prev, page));
       window.requestAnimationFrame(() => {
-        const element = messageScroll.current;
+        const element = scroll.viewport.current;
         if (element) element.scrollTop += element.scrollHeight - previousHeight;
       });
     } finally {
@@ -167,14 +221,43 @@ export function ShellPage() {
   }
 
   useEffect(() => {
-    void refreshBots();
-    const poll = window.setInterval(() => void refreshBots().catch(() => undefined), 4000);
-    return () => window.clearInterval(poll);
+    void refreshBots().catch((cause: unknown) =>
+      setLoadError(cause instanceof Error ? cause.message : "Could not reach FlowBots."),
+    );
+    void rpc
+      .me()
+      .then((me) => setNeedsModel(me.needsModel))
+      .catch(() => undefined);
   }, []);
+  usePolling(refreshBots, 4_000);
+
+  useEffect(() => {
+    if (bots.length === 0) return;
+    setSeen((current) => {
+      const next = advanceSeen(current, bots, active?.id, !listedBefore.current);
+      if (next !== current) saveSeen(next);
+      return next;
+    });
+    listedBefore.current = true;
+  }, [bots, active?.id]);
+
+  useEffect(() => {
+    document.title = unread.size ? `(${unread.size}) FlowBots` : "FlowBots";
+    return () => {
+      document.title = "FlowBots";
+    };
+  }, [unread.size]);
+
+  useEffect(() => {
+    if (snapshot) snapshots.current.set(snapshot.botId, snapshot);
+  }, [snapshot]);
 
   useEffect(() => {
     if (!active) return;
     expandedHistoryThread.current = null;
+    setSnapshot(snapshots.current.get(active.id) ?? null);
+    setSendError(null);
+    setSidebarOpen(false);
     const abort = new AbortController();
     void (async () => {
       const snap = await refreshThread(active.id).catch(() => null);
@@ -247,18 +330,61 @@ export function ShellPage() {
     };
   }, [active?.id]);
 
+  const filteredGroups = useMemo(
+    () => groups.filter((group) => group.name.toLowerCase().includes(query.trim().toLowerCase())),
+    [groups, query],
+  );
   const filtered = useMemo(
     () => bots.filter((b) => `${b.name} ${b.preview}`.toLowerCase().includes(query.toLowerCase())),
     [bots, query],
   );
 
-  async function send() {
-    if (!active || !draft.trim()) return;
-    const text = draft;
-    setDraft("");
-    await rpc.threads.send({ botId: active.id, text });
-    await refreshThread(active.id);
+  async function sendText(text: string): Promise<boolean> {
+    if (!active || !text.trim()) return false;
+    const botId = active.id;
+    // Sending the same words again after a failure reuses the key, so the bot never does it twice.
+    const nonce =
+      unsent.current?.botId === botId && unsent.current.text === text
+        ? unsent.current.nonce
+        : `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setSendError(null);
+    setPending({ botId, text, copies: countSent(thread?.messages ?? [], text) });
+    scroll.toEnd();
+    try {
+      await rpc.threads.send({ botId, text, clientNonce: nonce });
+      unsent.current = null;
+      await refreshThread(botId).catch(() => undefined);
+      return true;
+    } catch (cause) {
+      unsent.current = { botId, text, nonce };
+      if (activeBotIdRef.current === botId) {
+        setSendError(
+          `That message was not sent. ${cause instanceof Error ? cause.message : "Check the connection and try again."}`,
+        );
+      }
+      return false;
+    } finally {
+      setPending((current) => (current?.botId === botId && current.text === text ? null : current));
+    }
   }
+
+  async function send() {
+    const text = draft;
+    if (!active || !text.trim() || pending) return;
+    setDraft("");
+    if (!(await sendText(text))) setDraft((current) => current || text);
+  }
+
+  const lastRequest = useMemo(() => {
+    const message = [...(thread?.messages ?? [])].reverse().find((row) => row.role === "user");
+    const block = message?.blocks.find((row) => row.kind === "text");
+    return block?.kind === "text" ? block.text : null;
+  }, [thread?.messages]);
+  const resend = useRef(() => {});
+  resend.current = () => {
+    if (lastRequest && !pending) void sendText(lastRequest);
+  };
+  const retry = useCallback(() => resend.current(), []);
 
   async function createGroup(input: { name: string; botIds: string[] }) {
     const room = await rpc.groupChats.create(input);
@@ -324,6 +450,24 @@ export function ShellPage() {
   }, [active?.id]);
 
   useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (event.key === "Escape") {
+        setMenuOpen(false);
+        setSidebarOpen(false);
+        setPluginsOpen(false);
+        setModelsOpen(false);
+        setMcpOpen(false);
+        setHarnessesOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
     if (!computerOpen) return;
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") setComputerOpen(false);
@@ -358,25 +502,93 @@ export function ShellPage() {
     await refreshThread(active.id);
   }
 
+  async function toggleRoutine(routine: Routine) {
+    setSavingRoutine(true);
+    try {
+      const updated = await rpc.routines.update({
+        routineId: routine.id,
+        active: !routine.active,
+      });
+      setEditingRoutine((current) => (current?.id === updated.id ? updated : current));
+      if (active) await refreshThread(active.id);
+    } catch {
+      setSendError("Could not change that routine. Try again.");
+    } finally {
+      setSavingRoutine(false);
+    }
+  }
+
   const embeddedScreenUrl = embeddableScreenUrl(screenUrl);
 
   async function addWebFilesToDraft(files: FileList) {
-    const contexts = await Promise.all(
-      Array.from(files)
-        .slice(0, 6)
-        .map(async (file) => {
-          const textLike =
-            file.type.startsWith("text/") ||
-            /\.(md|txt|json|ya?ml|toml|csv|ts|tsx|js|jsx|py|rs|go|java|c|cpp|h|html|css)$/i.test(
-              file.name,
-            );
-          if (!textLike) return `File: ${file.name} (${file.size} bytes; binary)`;
-          const body = (await file.text()).slice(0, 50_000);
-          return `File: ${file.name}\n${body}`;
-        }),
-    );
+    const contexts = await readFilesAsText(files);
     setDraft((current) => [current.trim(), ...contexts].filter(Boolean).join("\n\n"));
   }
+
+  const openBot = useCallback((id: string) => navigate(`/app/${id}`), [navigate]);
+  const openModels = useCallback(() => setModelsOpen(true), []);
+  const editInComposer = useCallback((text: string) => setDraft(text), [setDraft]);
+  const answerRun = useCallback(
+    (runId: string, text: string) =>
+      rpc.threads.answer({ botId: activeBotIdRef.current ?? "", runId, answer: text }),
+    [],
+  );
+
+  const closeOverlays = () => {
+    setGroupEditorOpen(false);
+    setPluginsOpen(false);
+    setModelsOpen(false);
+    setMcpOpen(false);
+    setHarnessesOpen(false);
+    setPaletteOpen(false);
+  };
+
+  const paletteItems = (): PaletteItem[] => [
+    ...bots.map((bot) => ({
+      id: `bot-${bot.id}`,
+      label: bot.name,
+      hint: bot.title || bot.preview,
+      group: "Chats" as const,
+      run: () => openBot(bot.id),
+    })),
+    ...groups.map((group) => ({
+      id: `room-${group.id}`,
+      label: group.name,
+      hint: group.members.map((member) => member.name).join(", "),
+      group: "Rooms" as const,
+      run: () => navigate(`/groups/${group.id}`),
+    })),
+    ...(
+      [
+        ["new-bot", "New bot", "", "create add", () => setPanel("create")],
+        ["new-group", "New group chat", "", "create room add", () => setGroupEditorOpen(true)],
+        ["computer", "Computer and routines", "", "screen schedule", () => setPanel("computer")],
+        [
+          "settings",
+          "Bot settings",
+          active?.name ?? "",
+          "name role face",
+          () => setPanel("settings"),
+        ],
+        ["office", "Virtual Office", "", "missions tasks", () => openBotTool("office")],
+        ["workbench", "Workbench", "", "sandbox build", () => openBotTool("workbench")],
+        ["steering", "Steering Studio", "", "personality flow", () => openBotTool("steering")],
+        ["look", "Look Studio", "", "avatar colour color", () => openBotTool("look")],
+        ["approvals", "Action approvals", "", "permissions policy", () => openBotTool("approvals")],
+        ["models", "Models", "", "provider api key backup", () => setModelsOpen(true)],
+        ["plugins", "Plugins", "", "connections apps github", () => setPluginsOpen(true)],
+        ["mcp", "MCP servers", "", "tools", () => setMcpOpen(true)],
+        ["harnesses", "Harnesses", "", "codex claude cli coding", () => setHarnessesOpen(true)],
+      ] as const
+    ).map(([id, label, hint, words, run]) => ({
+      id,
+      label,
+      hint,
+      words,
+      group: "Actions" as const,
+      run,
+    })),
+  ];
 
   const userName = session.data?.user.name ?? "You";
   const initials = userName
@@ -388,38 +600,88 @@ export function ShellPage() {
 
   return (
     <div className="relative flex h-full min-w-0 overflow-hidden bg-[#050506] text-[#DFDFE2]">
-      <HostComputerPrompt />
-      {groupEditorOpen ? (
-        <GroupChatEditor
-          bots={bots}
-          mode="create"
-          onSave={createGroup}
-          onClose={() => setGroupEditorOpen(false)}
+      <HostComputerPrompt panelOpen={Boolean(panel && active)} />
+      <ErrorBoundary onClose={closeOverlays}>
+        <Suspense fallback={null}>
+          {groupEditorOpen ? (
+            <GroupChatEditor
+              bots={bots}
+              mode="create"
+              onSave={createGroup}
+              onClose={() => setGroupEditorOpen(false)}
+            />
+          ) : null}
+          {pluginsOpen ? <PluginsOverlay onClose={() => setPluginsOpen(false)} /> : null}
+          {modelsOpen ? (
+            <ModelSettingsOverlay
+              onClose={() => {
+                setModelsOpen(false);
+                void rpc
+                  .me()
+                  .then((me) => setNeedsModel(me.needsModel))
+                  .catch(() => undefined);
+              }}
+            />
+          ) : null}
+          {mcpOpen ? <McpOverlay onClose={() => setMcpOpen(false)} /> : null}
+          {harnessesOpen ? <HarnessesOverlay onClose={() => setHarnessesOpen(false)} /> : null}
+          {paletteOpen ? (
+            <CommandPalette items={paletteItems()} onClose={() => setPaletteOpen(false)} />
+          ) : null}
+        </Suspense>
+      </ErrorBoundary>
+      {sidebarOpen ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Close chats"
+          onClick={() => setSidebarOpen(false)}
+          className="absolute inset-0 z-30 bg-black/60 md:hidden"
         />
       ) : null}
-      <aside className="flex w-[316px] shrink-0 flex-col border-r border-[#171719] bg-[#0B0B0C]">
+      <aside
+        className={`flex w-[316px] shrink-0 flex-col border-r border-[#171719] bg-[#0B0B0C] pb-[env(safe-area-inset-bottom)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-[min(86%,340px)] max-md:shadow-[30px_0_80px_rgba(0,0,0,.6)] max-md:transition-[translate,visibility] max-md:duration-200 ${
+          sidebarOpen ? "" : "max-md:invisible max-md:-translate-x-full"
+        }`}
+      >
         <div className="app-drag flex items-center justify-between px-[18px] pb-3 pt-4">
           <WindowChrome />
           <button
             type="button"
-            onClick={() => setPanel("create")}
-            className="app-no-drag text-[21px] text-[#7A7A80] hover:text-[#C9C9CE]"
+            onClick={() => {
+              setPanel("create");
+              setSidebarOpen(false);
+            }}
+            className={`app-no-drag text-[21px] ${ICON_BUTTON}`}
             title="New bot"
           >
             +
           </button>
         </div>
-        <div className="mx-3.5 mb-3 flex items-center gap-2.5 rounded-xl border border-[#202023] bg-[#141416] px-3 py-2 text-[14px] text-[#6C6C70]">
-          <span>⌕</span>
+        <div className="mx-3.5 mb-3 flex items-center gap-2.5 rounded-xl border border-[#202023] bg-[#141416] px-3 py-2 text-[14px] text-[#8A8A90] focus-within:border-[#3C3C42]">
+          <span aria-hidden="true">⌕</span>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
-            className="w-full bg-transparent outline-none"
+            aria-label="Search chats"
+            className="w-full min-w-0 bg-transparent text-[#DFDFE2] outline-none max-md:text-[16px]"
           />
+          <button
+            type="button"
+            aria-label="Quick switcher"
+            title="Jump anywhere"
+            onClick={() => {
+              setSidebarOpen(false);
+              setPaletteOpen(true);
+            }}
+            className="shrink-0 rounded-md border border-[#2C2C31] px-1.5 py-0.5 text-[11px] text-[#9A9AA0] hover:text-white"
+          >
+            {SHORTCUT}
+          </button>
         </div>
         <div className="mx-3.5 mb-2 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[#55555A]">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[#85858A]">
             Group chats
           </span>
           <button
@@ -431,9 +693,9 @@ export function ShellPage() {
             + Group
           </button>
         </div>
-        {groups.length ? (
-          <div className="mx-2.5 mb-2 space-y-0.5">
-            {groups.slice(0, 6).map((group) => (
+        {filteredGroups.length ? (
+          <div className="rk-scroll mx-2.5 mb-2 max-h-[34%] shrink-0 space-y-0.5 overflow-y-auto">
+            {filteredGroups.map((group) => (
               <button
                 key={group.id}
                 type="button"
@@ -448,7 +710,7 @@ export function ShellPage() {
                   <span className="block truncate text-[13px] font-medium text-[#D8D8DC]">
                     {group.name}
                   </span>
-                  <span className="block truncate text-[10.5px] text-[#66666C]">
+                  <span className="block truncate text-[12px] text-[#85858A]">
                     {group.activeCount
                       ? `${group.activeCount} working`
                       : group.preview || "Shared room"}
@@ -458,7 +720,7 @@ export function ShellPage() {
             ))}
           </div>
         ) : null}
-        <div className="mx-3.5 mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#55555A]">
+        <div className="mx-3.5 mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#85858A]">
           Direct chats
         </div>
         <div className="rk-scroll flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-2.5">
@@ -466,11 +728,12 @@ export function ShellPage() {
             <button
               key={bot.id}
               type="button"
-              onClick={() => navigate(`/app/${bot.id}`)}
-              className="flex gap-3 rounded-xl px-2.5 py-[11px] text-left"
-              style={{
-                background: active?.id === bot.id ? "#161618" : "transparent",
+              onClick={() => {
+                setSidebarOpen(false);
+                openBot(bot.id);
               }}
+              aria-current={active?.id === bot.id ? "page" : undefined}
+              className="flex gap-3 rounded-xl px-2.5 py-[11px] text-left hover:bg-[#131315] aria-[current=page]:bg-[#1A1A1D]"
             >
               <BotAvatar
                 color={bot.color}
@@ -486,17 +749,37 @@ export function ShellPage() {
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[15px] font-medium text-[#ECECEE]">{bot.name}</span>
-                  <span className="shrink-0 text-[12.5px] text-[#6C6C70]">
-                    {bot.status === "idle" ? "" : bot.status}
+                  <span className="truncate text-[15px] font-medium text-[#ECECEE]">
+                    {bot.name}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-[#85858A]">
+                    {bot.status === "idle"
+                      ? bot.lastMessage
+                        ? listTime(bot.lastMessage.createdAt)
+                        : ""
+                      : statusLabel(bot.status)}
                   </span>
                 </div>
-                <div className="mt-0.5 truncate text-[13.5px] text-[#85858A]">
-                  {bot.preview || bot.title}
+                <div className="mt-0.5 flex items-center gap-2">
+                  <span
+                    className={`min-w-0 flex-1 truncate text-[13.5px] ${
+                      unread.has(bot.id) ? "text-[#DFDFE2]" : "text-[#8A8A90]"
+                    }`}
+                  >
+                    {bot.preview || bot.title}
+                  </span>
+                  {unread.has(bot.id) ? (
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#BDF268]">
+                      <span className="sr-only">New reply</span>
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </button>
           ))}
+          {query && !filtered.length && !filteredGroups.length ? (
+            <p className="px-2.5 py-3 text-[13.5px] text-[#8A8A90]">No chat matches “{query}”.</p>
+          ) : null}
         </div>
         <button
           type="button"
@@ -594,11 +877,33 @@ export function ShellPage() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-[#0D0D0E]">
-        <div className="flex items-center justify-between border-b border-[#141416] px-[22px] py-[17px]">
+        <div className="flex items-center justify-between gap-2 border-b border-[#141416] px-2.5 py-2.5 pt-[max(10px,env(safe-area-inset-top))] md:px-[22px] md:py-[14px]">
+          <button
+            type="button"
+            aria-label="Open chats"
+            onClick={() => setSidebarOpen(true)}
+            className={`relative md:hidden ${ICON_BUTTON}`}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 7h16M4 12h16M4 17h10" />
+            </svg>
+            {unread.size ? (
+              <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#BDF268]" />
+            ) : null}
+          </button>
           <button
             type="button"
             onClick={() => setPanel("settings")}
-            className="flex min-w-0 items-center gap-3"
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
           >
             {active ? (
               <BotAvatar
@@ -607,7 +912,7 @@ export function ShellPage() {
                 state={
                   active.presence
                     ? botAvatarStateForPresence(active.presence.state)
-                    : (activeWorkState ?? avatarStateFor(snapshot?.run?.status ?? active.status))
+                    : (activeWorkState ?? avatarStateFor(thread?.run?.status ?? active.status))
                 }
                 label={active.name}
               />
@@ -622,8 +927,8 @@ export function ShellPage() {
             type="button"
             title="Agent computer"
             onClick={() => setPanel((p) => (p === "computer" ? null : "computer"))}
-            className="grid h-[30px] w-[34px] place-items-center rounded-[9px] hover:bg-[#1B1B1E]"
-            style={{ background: panel ? "#1B1B1E" : "transparent" }}
+            aria-pressed={panel === "computer"}
+            className={`${ICON_BUTTON} aria-pressed:bg-[#1B1B1E]`}
           >
             <svg
               width="18"
@@ -638,124 +943,165 @@ export function ShellPage() {
             </svg>
           </button>
         </div>
-        <div
-          ref={messageScroll}
-          className="rk-scroll flex flex-1 flex-col gap-[13px] overflow-y-auto px-7 py-6"
-        >
-          {snapshot?.olderCursor != null ? (
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={scroll.viewport}
+            onScroll={scroll.onScroll}
+            className="rk-scroll h-full overflow-y-auto overscroll-contain px-4 py-5 md:px-7 md:py-6"
+          >
+            <div ref={scroll.content} className="mx-auto flex max-w-[1080px] flex-col gap-[13px]">
+              {thread?.olderCursor != null ? (
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={() => void loadOlderMessages()}
+                  className="self-center rounded-lg px-3 py-1.5 text-[13px] text-[#9A9AA0] hover:bg-[#1A1A1D] hover:text-[#C9C9CE] disabled:opacity-50"
+                >
+                  {loadingOlder ? "Loading…" : "Load earlier messages"}
+                </button>
+              ) : null}
+              {active && thread && !thread.messages.length && !waitingToShow ? (
+                <EmptyChat bot={active} onPick={setDraft} />
+              ) : null}
+              <ErrorBoundary>
+                <Suspense fallback={null}>
+                  <MessageList
+                    messages={thread?.messages ?? NO_MESSAGES}
+                    onOpenBot={openBot}
+                    onAnswer={answerRun}
+                    onEdit={editInComposer}
+                    onOpenModels={openModels}
+                    onRetry={lastRequest && !running ? retry : undefined}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+              {waitingToShow ? (
+                <div className="flex justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-[20px] bg-[#F1F1EF] px-[18px] py-3 text-[15.5px] leading-[1.45] text-[#1A1A1A] opacity-70 [overflow-wrap:anywhere] md:max-w-[70%]">
+                    {waitingToShow.text}
+                  </div>
+                </div>
+              ) : null}
+              {running || waitingToShow ? (
+                <div className="flex justify-start" role="status">
+                  <div
+                    className="rounded-[20px] bg-[#1A1A1D] px-[18px] py-[13px] text-[14.5px] text-[#A8A8AD]"
+                    style={{ animation: "rkPulse 1.2s ease-in-out infinite" }}
+                  >
+                    {waitingToShow
+                      ? "sending…"
+                      : (active?.presence?.summary ??
+                        (activeWorkState ? `${activeWorkState}…` : "working…"))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+          {scroll.away ? (
             <button
               type="button"
-              disabled={loadingOlder}
-              onClick={() => void loadOlderMessages()}
-              className="self-center rounded-lg px-3 py-1.5 text-[13px] text-[#85858A] hover:bg-[#1A1A1D] hover:text-[#C9C9CE] disabled:opacity-50"
+              onClick={() => scroll.toEnd(true)}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-[#303035] bg-[#1A1A1D] px-4 py-2 text-[13px] text-[#DFDFE2] shadow-[0_10px_30px_rgba(0,0,0,.45)] hover:bg-[#242428]"
             >
-              {loadingOlder ? "Loading…" : "Load earlier messages"}
+              ↓ Latest
             </button>
           ) : null}
-          {(snapshot?.messages ?? []).map((message) => (
-            <MessageView
-              key={message.id}
-              message={message}
-              onOpenBot={(id) => navigate(`/app/${id}`)}
-              onAnswer={(text) =>
-                active &&
-                rpc.threads.answer({ botId: active.id, runId: message.runId ?? "", answer: text })
-              }
-            />
-          ))}
-          {snapshot?.run && ["running", "queued", "leased"].includes(snapshot.run.status) ? (
-            <div className="flex justify-start">
-              <div
-                className="rounded-[20px] bg-[#1A1A1D] px-[18px] py-[13px] text-[14.5px] text-[#85858A]"
-                style={{ animation: "rkPulse 1.2s ease-in-out infinite" }}
-              >
-                {active?.presence?.summary ??
-                  (activeWorkState ? `${activeWorkState}…` : "working…")}
-              </div>
-            </div>
-          ) : null}
         </div>
-        <div className="px-6 pb-6 pt-3">
-          <div className="flex items-center gap-3.5 rounded-full border border-[#202023] bg-[#131315] py-[9px] pr-2.5 pl-3">
-            <ComposerActions
-              onSelectedPaths={({ kind, paths }) => {
-                const label = kind === "workspace" ? "Workspace" : "Files";
-                const context = `${label}: ${paths.map((item) => `${item.name} (${item.path})`).join(", ")}`;
-                setDraft((current) => [current.trim(), context].filter(Boolean).join("\n\n"));
-              }}
-              onWebFiles={(files) => void addWebFilesToDraft(files)}
-              onComputer={() => setPanel("computer")}
-              onConnections={() => setPluginsOpen(true)}
-              onMcp={() => setMcpOpen(true)}
-              onHarnesses={() => setHarnessesOpen(true)}
-              onTeammate={() =>
-                setDraft((current) =>
-                  [current.trim(), "Ask a teammate bot to "].filter(Boolean).join("\n\n"),
-                )
-              }
-            />
-            <input
+        <div className="px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] md:px-6 md:pt-3 md:pb-6">
+          <div className="mx-auto max-w-[1080px]">
+            {needsModel ? (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BDF268]/20 bg-[#BDF268]/[0.05] px-3.5 py-2.5 text-[13.5px] text-[#DCE9C4]">
+                <span>No model is connected yet, so bots cannot answer.</span>
+                <button
+                  type="button"
+                  onClick={openModels}
+                  className="rounded-[9px] bg-[#BDF268] px-3 py-1.5 font-medium text-[#17171A] text-[13px]"
+                >
+                  Connect a model
+                </button>
+              </div>
+            ) : null}
+            <Composer
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
+              onChange={setDraft}
+              onSend={() => void send()}
+              sending={Boolean(pending)}
+              sendLabel="Send"
               placeholder={active ? `Message ${active.name}` : "Message…"}
-              className="flex-1 bg-transparent text-[15.5px] text-[#E9E9EA] outline-none"
-            />
-            <VoiceControls
-              scopeKey={active?.id ?? "no-active-bot"}
-              onTranscript={(text) =>
-                setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`)
+              focusKey={active?.id}
+              error={sendError ?? loadError}
+              onFiles={(files) => void addWebFilesToDraft(files)}
+              onStop={
+                running && active
+                  ? () =>
+                      void rpc.threads
+                        .stop({ botId: active.id })
+                        .then(() => refreshThread(active.id))
+                        .catch(() => setSendError("Could not stop the bot. Try again."))
+                  : undefined
               }
-              latestReply={latestBotReply}
+              leading={
+                <ComposerActions
+                  onSelectedPaths={({ kind, paths }) => {
+                    const label = kind === "workspace" ? "Workspace" : "Files";
+                    const context = `${label}: ${paths.map((item) => `${item.name} (${item.path})`).join(", ")}`;
+                    setDraft((current) => [current.trim(), context].filter(Boolean).join("\n\n"));
+                  }}
+                  onWebFiles={(files) => void addWebFilesToDraft(files)}
+                  onComputer={() => setPanel("computer")}
+                  onConnections={() => setPluginsOpen(true)}
+                  onMcp={() => setMcpOpen(true)}
+                  onHarnesses={() => setHarnessesOpen(true)}
+                  onTeammate={() =>
+                    setDraft((current) =>
+                      [current.trim(), "Ask a teammate bot to "].filter(Boolean).join("\n\n"),
+                    )
+                  }
+                />
+              }
+              trailing={
+                <VoiceControls
+                  scopeKey={active?.id ?? "no-active-bot"}
+                  onTranscript={(text) =>
+                    setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`)
+                  }
+                  latestReply={latestBotReply}
+                />
+              }
             />
-            {snapshot?.run && ["running", "queued", "leased"].includes(snapshot.run.status) ? (
-              <button
-                type="button"
-                aria-label="Stop"
-                onClick={() =>
-                  active &&
-                  void rpc.threads.stop({ botId: active.id }).then(() => refreshThread(active.id))
-                }
-                className="grid h-9 w-9 place-items-center rounded-full bg-[#F1F1EF] text-[#17171A]"
-              >
-                ■
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="Send"
-                onClick={() => void send()}
-                className="grid h-9 w-9 place-items-center rounded-full bg-[#F1F1EF] text-[#17171A]"
-              >
-                ↑
-              </button>
-            )}
           </div>
         </div>
       </main>
 
       <aside
-        className={`flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-[#0A0A0B] transition-[width] duration-200 ease-out ${
-          panel && active ? "w-[384px] border-l border-[#141416]" : "w-0"
+        className={`flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-[#0A0A0B] transition-[width] duration-200 ease-out max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-[35] max-lg:shadow-[-30px_0_80px_rgba(0,0,0,.6)] ${
+          panel && active
+            ? "w-full border-l border-[#141416] sm:w-[384px]"
+            : "invisible w-0 border-0"
         }`}
       >
         {panel && active ? (
-          <div className="rk-scroll h-full w-[384px] overflow-y-auto px-5 py-[17px]">
+          <div className="rk-scroll h-full w-full overflow-y-auto px-5 py-[13px] pb-[max(24px,env(safe-area-inset-bottom))] sm:w-[384px]">
             {panel !== "routine" && panel !== "create" ? (
               <div className="mb-4 flex items-center justify-between">
                 <span className="text-[13.5px] text-[#85858A]">
                   {computer?.state ?? active.status}
                 </span>
-                <div className="flex gap-3.5">
-                  <button type="button" onClick={() => setPanel("settings")}>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    title="Bot settings"
+                    onClick={() => setPanel("settings")}
+                    className={ICON_BUTTON}
+                  >
                     ⚙
                   </button>
-                  <button type="button" onClick={() => setPanel(null)}>
+                  <button
+                    type="button"
+                    title="Close panel"
+                    onClick={() => setPanel(null)}
+                    className={ICON_BUTTON}
+                  >
                     ✕
                   </button>
                 </div>
@@ -843,7 +1189,9 @@ export function ShellPage() {
                     <span className="flex-1 text-left text-[14.5px] text-[#ECECEE]">
                       {routine.name}
                     </span>
-                    <span className="text-[13px] text-[#6C6C70]">{formatCron(routine.cron)}</span>
+                    <span className="text-[13px] text-[#8A8A90]">
+                      {routine.active ? formatCron(routine.cron) : "Paused"}
+                    </span>
                   </button>
                 ))}
                 <button
@@ -878,39 +1226,38 @@ export function ShellPage() {
                 </button>
               </div>
             ) : null}
-            {panel === "create" ? (
-              <CreateBotForm
-                onCancel={() => setPanel(null)}
-                onCreate={(input) => void createBot(input)}
-              />
-            ) : null}
-            {panel === "settings" ? (
-              <BotSettings
-                key={active.id}
-                bot={active}
-                onSave={async (patch) => {
-                  await rpc.bots.update({ botId: active.id, ...patch });
-                  await refreshBots();
-                }}
-                onExport={async () => {
-                  const manifest = await rpc.export.bot({ botId: active.id });
-                  const blob = new Blob([JSON.stringify(manifest, null, 2)], {
-                    type: "application/json",
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `${active.name.toLowerCase().replace(/\s+/g, "-")}-export.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
-                onDelete={async () => {
-                  await rpc.bots.remove({ botId: active.id });
-                  setPanel(null);
-                  await refreshBots();
-                }}
-              />
-            ) : null}
+            <Suspense fallback={null}>
+              {panel === "create" ? (
+                <CreateBotForm onCancel={() => setPanel(null)} onCreate={createBot} />
+              ) : null}
+              {panel === "settings" ? (
+                <BotSettings
+                  key={active.id}
+                  bot={active}
+                  onSave={async (patch) => {
+                    await rpc.bots.update({ botId: active.id, ...patch });
+                    await refreshBots();
+                  }}
+                  onExport={async () => {
+                    const manifest = await rpc.export.bot({ botId: active.id });
+                    const blob = new Blob([JSON.stringify(manifest, null, 2)], {
+                      type: "application/json",
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `${active.name.toLowerCase().replace(/\s+/g, "-")}-export.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  onDelete={async () => {
+                    await rpc.bots.remove({ botId: active.id });
+                    setPanel(null);
+                    await refreshBots();
+                  }}
+                />
+              ) : null}
+            </Suspense>
             {panel === "routine" ? (
               <div>
                 <div className="mb-5 flex items-center justify-between">
@@ -945,10 +1292,18 @@ export function ShellPage() {
                 </label>
                 <div className="mt-5 text-[14px] text-[#85858A]">
                   When to run
-                  <RoutineSchedule
-                    value={routineDraft.schedule}
-                    onChange={(schedule) => setRoutineDraft((s) => ({ ...s, schedule }))}
-                  />
+                  <Suspense fallback={null}>
+                    <RoutineSchedule
+                      value={routineDraft.schedule}
+                      onChange={(schedule) => setRoutineDraft((s) => ({ ...s, schedule }))}
+                    />
+                  </Suspense>
+                  <p className="mt-2 text-[12.5px] text-[#8A8A90]">
+                    Times are in {(editingRoutine?.timezone ?? LOCAL_TIME_ZONE).replace(/_/g, " ")}.
+                    {editingRoutine?.nextRunAt && editingRoutine.active
+                      ? ` Next run: ${new Date(editingRoutine.nextRunAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
+                      : ""}
+                  </p>
                 </div>
                 <div className="mt-5 flex items-center gap-3">
                   <button
@@ -976,7 +1331,7 @@ export function ShellPage() {
                             name: routineDraft.name || "Routine",
                             prompt: routineDraft.prompt || "Check in.",
                             cron: cronFromPreset(routineDraft.schedule),
-                            timezone: "UTC",
+                            timezone: LOCAL_TIME_ZONE,
                             active: true,
                             notify: true,
                           });
@@ -994,6 +1349,16 @@ export function ShellPage() {
                   >
                     {savingRoutine ? "Saving…" : "Save"}
                   </button>
+                  {editingRoutine ? (
+                    <button
+                      type="button"
+                      disabled={savingRoutine}
+                      onClick={() => void toggleRoutine(editingRoutine)}
+                      className="text-[14px] text-[#C9C9CE] disabled:opacity-50"
+                    >
+                      {editingRoutine.active ? "Pause" : "Resume"}
+                    </button>
+                  ) : null}
                   {editingRoutine ? (
                     <button
                       type="button"
@@ -1048,11 +1413,6 @@ export function ShellPage() {
         ) : null}
       </aside>
 
-      {pluginsOpen ? <PluginsOverlay onClose={() => setPluginsOpen(false)} /> : null}
-      {modelsOpen ? <ModelSettingsOverlay onClose={() => setModelsOpen(false)} /> : null}
-      {mcpOpen ? <McpOverlay onClose={() => setMcpOpen(false)} /> : null}
-      {harnessesOpen ? <HarnessesOverlay onClose={() => setHarnessesOpen(false)} /> : null}
-
       {booting ? (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-[22px] bg-[rgba(4,4,5,.96)]">
           <div className="text-[19px] font-medium text-[#F1F1F2]">
@@ -1072,7 +1432,7 @@ export function ShellPage() {
                 state={
                   active.presence
                     ? botAvatarStateForPresence(active.presence.state)
-                    : (activeWorkState ?? avatarStateFor(snapshot?.run?.status ?? active.status))
+                    : (activeWorkState ?? avatarStateFor(thread?.run?.status ?? active.status))
                 }
                 label={active.name}
               />
@@ -1142,6 +1502,76 @@ export function ShellPage() {
   );
 }
 
+interface PendingMessage {
+  botId: string;
+  text: string;
+  /** How many times these exact words were already in the thread. */
+  copies: number;
+}
+
+function countSent(messages: readonly ThreadMessage[], text: string): number {
+  return messages.filter(
+    (message) =>
+      message.role === "user" &&
+      message.blocks.some((block) => block.kind === "text" && block.text === text),
+  ).length;
+}
+
+/** The message being sent, until the saved copy of it arrives in the thread. */
+function visiblePending(
+  pending: PendingMessage | null,
+  botId: string | undefined,
+  messages: readonly ThreadMessage[],
+): PendingMessage | null {
+  if (!pending || pending.botId !== botId) return null;
+  return countSent(messages, pending.text) > pending.copies ? null : pending;
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  running: "working",
+  leased: "working",
+  queued: "queued",
+  waiting_input: "needs you",
+  waiting_takeover: "needs you",
+};
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.replace(/_/g, " ");
+}
+
+const EMPTY_CHAT_IDEAS = [
+  { label: "Research a question", text: "Research this and cite your sources: " },
+  { label: "Write a file", text: "Write a short plan and save it as plan.md. The plan is about " },
+  { label: "Work with a teammate", text: "Ask a teammate bot to " },
+  { label: "Explain what you can do", text: "What can you do for me here? Keep it short." },
+];
+
+function EmptyChat({ bot, onPick }: { bot: Bot; onPick: (text: string) => void }) {
+  return (
+    <div className="mx-auto flex max-w-[520px] flex-col items-center px-2 pt-[9vh] text-center">
+      <BotAvatar color={bot.color} size={72} state="happy" label={bot.name} />
+      <h2 className="mt-5 font-medium text-[#F1F1F2] text-[20px]">
+        What should {bot.name} do first?
+      </h2>
+      <p className="mt-1.5 text-[14px] text-[#9A9AA0] leading-6">
+        {bot.title || "Give it a task, drop in a file, or start from one of these."}
+      </p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        {EMPTY_CHAT_IDEAS.map((idea) => (
+          <button
+            key={idea.label}
+            type="button"
+            onClick={() => onPick(idea.text)}
+            className="rounded-full border border-[#2C2C31] bg-[#131315] px-4 py-2.5 text-[#D2D2D6] text-[13.5px] hover:border-[#46464D] hover:bg-[#1A1A1D]"
+          >
+            {idea.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function latestThreadBotReply(messages: ThreadMessage[]) {
   for (const message of [...messages].reverse()) {
     if (message.role !== "bot") continue;
@@ -1181,461 +1611,6 @@ function applyThreadEvent(
   if (event.type === "computer.status" || event.type === "computer.takeover.granted") {
     setComputer((prev) => reduceComputerStatus(prev, event));
   }
-}
-
-function MessageView({
-  message,
-  onAnswer,
-  onOpenBot,
-}: {
-  message: ThreadMessage;
-  onAnswer: (text: string) => void;
-  onOpenBot: (botId: string) => void;
-}) {
-  return (
-    <>
-      {message.blocks.map((block, i) => {
-        if (block.kind === "meta") {
-          return (
-            <div
-              key={i}
-              className="flex items-center justify-center gap-2 py-1 text-[13.5px] text-[#85858A]"
-            >
-              <span className="text-[#E65707]">◷</span>
-              <span>{block.text}</span>
-            </div>
-          );
-        }
-        if (block.kind === "progress") {
-          return (
-            <div key={i} className="flex justify-start">
-              <div className="max-w-[74%] rounded-[20px] bg-[#1A1A1D] px-[18px] py-3 text-[15.5px] leading-[1.5] text-[#DFDFE2]">
-                <ChatMarkdown streaming>{block.text}</ChatMarkdown>
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "subagent") {
-          const running = block.status === "running";
-          const failed = block.status === "failed";
-          return (
-            <div
-              key={i}
-              className="w-[min(420px,90%)] rounded-[18px] border border-[#232326] bg-[#17171A] px-[18px] py-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[15px] font-medium text-[#ECECEE]">{block.name}</span>
-                <span
-                  className="rounded-full px-[11px] py-1 text-[13px]"
-                  style={{
-                    background: failed
-                      ? "rgba(230,87,7,.14)"
-                      : running
-                        ? "rgba(245,160,60,.14)"
-                        : "rgba(48,162,75,.14)",
-                    color: failed ? "#E65707" : running ? "#F5A03C" : "#4ECB71",
-                    animation: running ? "rkPulse 1.2s ease-in-out infinite" : undefined,
-                  }}
-                >
-                  {running ? "subagent" : block.status}
-                </span>
-              </div>
-              <div className="mt-2 text-[13.5px] text-[#85858A]">{block.task}</div>
-              {block.progress || block.result ? (
-                <div className="mt-2.5 text-[14.5px] leading-[1.5] text-[#A8A8AD]">
-                  <ChatMarkdown streaming={running}>
-                    {block.result || block.progress || ""}
-                  </ChatMarkdown>
-                </div>
-              ) : null}
-            </div>
-          );
-        }
-        if (block.kind === "child_bot") {
-          const deleted = block.status === "deleted";
-          return (
-            <button
-              key={i}
-              type="button"
-              disabled={deleted}
-              onClick={() => onOpenBot(block.botId)}
-              className="w-[min(340px,90%)] rounded-[18px] border border-[#232326] bg-[#17171A] px-[18px] py-4 text-left disabled:opacity-60"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[15px] font-medium text-[#ECECEE]">{block.name}</span>
-                <span
-                  className="rounded-full px-[11px] py-1 text-[13px]"
-                  style={{
-                    background: deleted ? "rgba(230,87,7,.14)" : "rgba(48,162,75,.14)",
-                    color: deleted ? "#E65707" : "#4ECB71",
-                  }}
-                >
-                  {deleted ? "deleted" : "bot"}
-                </span>
-              </div>
-              <div className="mt-2 text-[14.5px] leading-[1.5] text-[#A8A8AD]">
-                {deleted
-                  ? "Removed this bot, including its chat, computer, and memory."
-                  : block.title || "Opened its own thread. Tap to switch."}
-              </div>
-            </button>
-          );
-        }
-        if (block.kind === "file") {
-          return (
-            <div key={i} className="flex justify-start">
-              <a
-                href={`/api/artifacts/${encodeURIComponent(block.artifactId)}/download`}
-                download={block.name}
-                className="flex w-[min(420px,90%)] items-center gap-3 rounded-[18px] border border-[#2A2A2E] bg-[#141417] px-[18px] py-4 hover:border-[#3A3A40] hover:bg-[#18181B]"
-              >
-                <span aria-hidden className="text-xl">
-                  ↓
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium text-[#ECECEE]">
-                    {block.name}
-                  </span>
-                  <span className="mt-1 block truncate text-[12px] text-[#77777D]">
-                    {block.mimeType} · {block.size.toLocaleString()} bytes
-                  </span>
-                </span>
-                <span className="shrink-0 text-[12px] font-medium text-[#A7A7AC]">Download</span>
-              </a>
-            </div>
-          );
-        }
-        if (block.kind === "text" && message.role === "user") {
-          return (
-            <div key={i} className="flex justify-end">
-              <div className="max-w-[70%] rounded-[20px] bg-[#F1F1EF] px-[18px] py-3 text-[15.5px] leading-[1.45] text-[#1A1A1A]">
-                {block.text}
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "text") {
-          return (
-            <div key={i} className="flex justify-start">
-              <div className="max-w-[74%] rounded-[20px] bg-[#1A1A1D] px-[18px] py-3 text-[15.5px] leading-[1.5] text-[#DFDFE2]">
-                <ChatMarkdown>{block.text}</ChatMarkdown>
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "card") {
-          return (
-            <div key={i} className="flex justify-start">
-              <div className="flex flex-col gap-2 rounded-[20px] bg-[#1A1A1D] px-5 py-4">
-                {block.lines.map((line) => (
-                  <div key={line.k} className="flex items-baseline gap-2.5 text-[15px]">
-                    <span className="text-[#30A24B]">✓</span>
-                    <span className="font-semibold text-white">{line.k}</span>
-                    <span className="text-[#85858A]">→</span>
-                    <span>{line.v}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "ask") {
-          return (
-            <div
-              key={i}
-              className="max-w-[74%] rounded-[20px] border border-[#242428] bg-[#141417] px-5 py-[17px]"
-            >
-              <div className="text-[15.5px] leading-[1.5] text-[#ECECEE]">
-                <ChatMarkdown>{block.text}</ChatMarkdown>
-              </div>
-              {block.detail ? (
-                <pre className="mt-3 rounded-xl bg-[#0E0E10] px-3.5 py-3 font-mono text-[12.5px] leading-[1.7] text-[#85858A]">
-                  {block.detail}
-                </pre>
-              ) : null}
-              <div className="mt-3.5 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onAnswer("approved")}
-                  className="rounded-[11px] bg-[#F1F1EF] px-[17px] py-2 text-[14.5px] font-medium text-[#17171A]"
-                >
-                  Send it
-                </button>
-                <button
-                  type="button"
-                  className="rounded-[11px] border border-[#26262A] px-[17px] py-2 text-[14.5px] text-[#C9C9CE]"
-                >
-                  Edit first
-                </button>
-              </div>
-            </div>
-          );
-        }
-        if (block.kind === "computer") {
-          return (
-            <div
-              key={i}
-              className="w-[340px] rounded-[18px] border border-[#232326] bg-[#17171A] px-[18px] py-4"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[15px] font-medium text-[#ECECEE]">Computer</span>
-                <span className="rounded-full bg-[rgba(48,162,75,.14)] px-[11px] py-1 text-[13px] text-[#4ECB71]">
-                  {block.state}
-                </span>
-              </div>
-              <div className="my-2.5 text-[14.5px] leading-[1.5] text-[#A8A8AD]">
-                <ChatMarkdown>{block.text}</ChatMarkdown>
-              </div>
-            </div>
-          );
-        }
-        return null;
-      })}
-      {message.role === "bot" &&
-      !message.id.startsWith("progress:") &&
-      !message.id.startsWith("subagent:") ? (
-        <MessageReactions messageId={message.id} />
-      ) : null}
-    </>
-  );
-}
-
-function CreateBotForm({
-  onCreate,
-  onCancel,
-}: {
-  onCreate: (input: { name: string; title: string; description: string }) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-
-  return (
-    <div>
-      <div className="mb-4 flex items-center justify-between">
-        <span className="text-[13.5px] text-[#85858A]">New bot</span>
-        <button type="button" onClick={onCancel}>
-          ✕
-        </button>
-      </div>
-      <label className="mt-6 block text-[14px] text-[#85858A]">
-        Name
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Name this bot"
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <label className="mt-4 block text-[14px] text-[#85858A]">
-        Title
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Describe what this bot does"
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <label className="mt-4 block text-[14px] text-[#85858A]">
-        Description
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="What this bot is for"
-          rows={4}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <button
-        type="button"
-        disabled={!name.trim()}
-        onClick={() => onCreate({ name, title, description })}
-        className="mt-5 rounded-[11px] bg-[#F1F1EF] px-4 py-2 text-[#17171A] disabled:opacity-40"
-      >
-        Create
-      </button>
-    </div>
-  );
-}
-
-function BotSettings({
-  bot,
-  onSave,
-  onExport,
-  onDelete,
-}: {
-  bot: Bot;
-  onSave: (patch: {
-    name?: string;
-    title?: string;
-    description?: string;
-    instructions?: string;
-    color?: string;
-  }) => Promise<void>;
-  onExport: () => Promise<void>;
-  onDelete: () => Promise<void>;
-}) {
-  const [name, setName] = useState(bot.name);
-  const [title, setTitle] = useState(bot.title);
-  const [description, setDescription] = useState(bot.description);
-  const storedRole = botRoleSelection(bot.instructions);
-  const [role, setRole] = useState<BotRolePreset>(storedRole.role ?? "Employee");
-  const [roleContext, setRoleContext] = useState(storedRole.context);
-  const [color, setColor] = useState(bot.color);
-  const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  return (
-    <div>
-      <div className="flex justify-center">
-        <BotAvatar color={color} size={64} state="happy" label={bot.name} />
-      </div>
-      <div className="mt-5">
-        <div className="mb-2 text-[14px] text-[#85858A]">Face</div>
-        <div className="grid grid-cols-5 gap-2">
-          {BOT_AVATAR_FACE_CHOICES.map((choice) => (
-            <button
-              key={choice.variant}
-              type="button"
-              aria-label={`Use ${choice.label} face`}
-              aria-pressed={color === choice.color}
-              onClick={() => setColor(choice.color)}
-              className={`grid place-items-center rounded-[12px] border py-2 ${
-                color === choice.color ? "border-[#A8A8AD] bg-[#1D1D20]" : "border-[#26262A]"
-              }`}
-            >
-              <BotAvatar color={choice.color} variant={choice.variant} state="happy" size={36} />
-            </button>
-          ))}
-        </div>
-      </div>
-      <label className="mt-5 block text-[14px] text-[#85858A]">
-        Bot role
-        <select
-          value={role}
-          onChange={(event) => setRole(event.target.value as BotRolePreset)}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-[#111113] px-3.5 py-3 text-[#ECECEE]"
-        >
-          {(Object.keys(BOT_ROLE_PRESETS) as BotRolePreset[]).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="mt-4 block text-[14px] text-[#85858A]">
-        Role context
-        <textarea
-          value={roleContext}
-          onChange={(event) => setRoleContext(event.target.value)}
-          placeholder={
-            role === "Custom"
-              ? "Describe this bot's personality and working style"
-              : "Optional extra guidance for this role"
-          }
-          rows={3}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <label className="mt-6 block text-[14px] text-[#85858A]">
-        Name
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <label className="mt-4 block text-[14px] text-[#85858A]">
-        Title
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <label className="mt-4 block text-[14px] text-[#85858A]">
-        Description
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows={4}
-          className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
-        />
-      </label>
-      <div className="mt-5 flex flex-col items-start gap-3">
-        <button
-          type="button"
-          aria-label="Save bot settings"
-          onClick={() =>
-            void onSave({
-              name,
-              title,
-              description,
-              color,
-              instructions: applyBotRoleInstructions(bot.instructions, role, roleContext),
-            })
-          }
-          className="rounded-[11px] bg-[#F1F1EF] px-4 py-2 text-[#17171A]"
-        >
-          Save
-        </button>
-        <button
-          type="button"
-          onClick={() => void onExport()}
-          className="text-[14px] text-[#85858A]"
-        >
-          Export
-        </button>
-        {confirming ? (
-          <div className="w-full rounded-[11px] border border-[#3A1F14] bg-[#1A100C] px-3.5 py-3">
-            <p className="text-[13.5px] leading-[1.45] text-[#C9C9CE]">
-              This permanently deletes {bot.name}, including thread, computer, memory, and routines.
-              Bots it created stay in your list.
-            </p>
-            <div className="mt-3 flex items-center gap-3">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => {
-                  setConfirming(false);
-                  setError(null);
-                }}
-                className="text-[14px] text-[#85858A] disabled:opacity-40"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => {
-                  setDeleting(true);
-                  setError(null);
-                  void onDelete().catch((err: unknown) => {
-                    setError(err instanceof Error ? err.message : "Could not delete bot");
-                    setDeleting(false);
-                  });
-                }}
-                className="rounded-[11px] bg-[#E65707] px-3.5 py-1.5 text-[14px] text-[#F1F1EF] disabled:opacity-40"
-              >
-                {deleting ? "Deleting…" : "Delete"}
-              </button>
-            </div>
-            {error ? <p className="mt-2 text-[13px] text-[#E65707]">{error}</p> : null}
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className="text-[14px] text-[#E65707]"
-          >
-            Delete bot
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function embeddableScreenUrl(url: string | null): string | null {

@@ -7,9 +7,15 @@ import type {
   GroupChatSummary,
 } from "@rakazo/contracts";
 import { BotAvatar, botAvatarStateForPresence } from "@rakazo/ui-web";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { readFilesAsText } from "../lib/files";
+import { keepIfSame, usePolling } from "../lib/polling";
 import { rpc } from "../lib/rpc";
+import { clockTime, daySeparator } from "../lib/time";
+import { useDraft } from "../lib/use-draft";
+import { useStickToEnd } from "../lib/use-stick-to-end";
+import { Composer } from "./Composer";
 import { GroupChatEditor } from "./GroupChatEditor";
 import { GroupRunPresence } from "./GroupRunPresence.js";
 import { VoiceControls } from "./VoiceControls.js";
@@ -21,40 +27,39 @@ export function GroupChatPage() {
   const [room, setRoom] = useState<GroupChatSnapshot | null>(null);
   const [groups, setGroups] = useState<GroupChatSummary[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useDraft(groupChatId ? `room-${groupChatId}` : undefined);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const scroll = useStickToEnd(room?.id);
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
+  async function refreshRoom() {
     if (!groupChatId) return;
-    const [nextRoom, nextGroups, nextBots] = await Promise.all([
-      rpc.groupChats.get({ groupChatId }),
-      rpc.groupChats.list(),
-      rpc.bots.list(),
-    ]);
-    setRoom(nextRoom);
-    setGroups(nextGroups);
-    setBots(nextBots);
+    const next = await rpc.groupChats.get({ groupChatId });
+    setRoom((current) => keepIfSame(current, next));
   }
+
+  async function refreshLists() {
+    const [nextGroups, nextBots] = await Promise.all([rpc.groupChats.list(), rpc.bots.list()]);
+    setGroups((current) => keepIfSame(current, nextGroups));
+    setBots((current) => keepIfSame(current, nextBots));
+  }
+
+  const refresh = () => Promise.all([refreshRoom(), refreshLists()]);
 
   useEffect(() => {
     setRoom(null);
     setError(null);
+    setSidebarOpen(false);
     void refresh().catch((cause) =>
       setError(cause instanceof Error ? cause.message : "Could not load group chat."),
     );
   }, [groupChatId]);
 
-  useEffect(() => {
-    if (!groupChatId) return;
-    const active = (room?.activeRuns.length ?? 0) > 0;
-    const poll = window.setInterval(
-      () => void refresh().catch(() => undefined),
-      active ? 800 : 1_800,
-    );
-    return () => window.clearInterval(poll);
-  }, [groupChatId, room?.activeRuns.length]);
+  // The open room is watched closely; the lists beside it change far less often.
+  usePolling(refreshRoom, room?.activeRuns.length ? 800 : 1_800, Boolean(groupChatId));
+  usePolling(refreshLists, 4_000, Boolean(groupChatId));
 
   const memberById = useMemo(
     () => new Map((room?.members ?? []).map((member) => [member.botId, member])),
@@ -97,14 +102,26 @@ export function GroupChatPage() {
 
   async function removeGroup() {
     if (!room) return;
-    if (!window.confirm(`Delete group chat “${room.name}”?`)) return;
     await rpc.groupChats.remove({ groupChatId: room.id });
     navigate("/app", { replace: true });
   }
 
   return (
     <div className="relative flex h-full min-w-0 overflow-hidden bg-[#050506] text-[#DFDFE2]">
-      <aside className="flex w-[286px] shrink-0 flex-col border-r border-[#171719] bg-[#0B0B0C]">
+      {sidebarOpen ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Close chats"
+          onClick={() => setSidebarOpen(false)}
+          className="absolute inset-0 z-30 bg-black/60 md:hidden"
+        />
+      ) : null}
+      <aside
+        className={`flex w-[286px] shrink-0 flex-col border-r border-[#171719] bg-[#0B0B0C] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-[min(86%,340px)] max-md:shadow-[30px_0_80px_rgba(0,0,0,.6)] max-md:transition-[translate,visibility] max-md:duration-200 ${
+          sidebarOpen ? "" : "max-md:invisible max-md:-translate-x-full"
+        }`}
+      >
         <div className="app-drag flex items-center justify-between px-4 pb-3 pt-4">
           <WindowChrome />
           <button
@@ -115,9 +132,7 @@ export function GroupChatPage() {
             Direct chats
           </button>
         </div>
-        <div className="px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#55555A]">
-          Group chats
-        </div>
+        <div className="px-3 pb-2 pt-1 text-[12px] font-medium text-[#85858A]">Group chats</div>
         <div className="rk-scroll max-h-[42%] overflow-y-auto px-2.5">
           {groups.map((group) => (
             <button
@@ -133,7 +148,7 @@ export function GroupChatPage() {
                 <span className="block truncate text-[13.5px] font-medium text-[#E9E9EC]">
                   {group.name}
                 </span>
-                <span className="block truncate text-[11px] text-[#6F6F74]">
+                <span className="block truncate text-[12px] text-[#85858A]">
                   {group.activeCount
                     ? `${group.activeCount} working`
                     : group.preview || `${group.members.length} bots`}
@@ -142,7 +157,7 @@ export function GroupChatPage() {
             </button>
           ))}
         </div>
-        <div className="mt-3 border-t border-white/[0.06] px-3 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#55555A]">
+        <div className="mt-3 border-t border-white/[0.06] px-3 pb-2 pt-4 text-[12px] font-medium text-[#85858A]">
           Bots
         </div>
         <div className="rk-scroll flex-1 overflow-y-auto px-2.5 pb-3">
@@ -166,26 +181,45 @@ export function GroupChatPage() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-[#080809]">
-        <header className="flex min-h-[74px] items-center justify-between border-b border-[#171719] px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex min-h-[74px] items-center justify-between gap-2 border-b border-[#171719] px-2.5 pt-[env(safe-area-inset-top)] md:px-6">
+          <button
+            type="button"
+            aria-label="Open chats"
+            onClick={() => setSidebarOpen(true)}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-[#9A9AA0] hover:bg-[#1B1B1E] md:hidden"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 7h16M4 12h16M4 17h10" />
+            </svg>
+          </button>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             {room ? <AvatarStack members={room.members} size={34} /> : null}
             <div className="min-w-0">
               <h1 className="truncate text-[17px] font-semibold text-[#F0F0F2]">
                 {room?.name ?? "Group chat"}
               </h1>
-              <div className="mt-0.5 truncate text-[11.5px] text-[#6D6D72]">
+              <div className="mt-0.5 truncate text-[12.5px] text-[#8A8A90]">
                 {room?.members.map((member) => member.name).join(" · ") ?? "Loading…"}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {(room?.activeRuns.length ?? 0) > 0 ? (
               <button
                 type="button"
                 onClick={() =>
                   room && void rpc.groupChats.stop({ groupChatId: room.id }).then(refresh)
                 }
-                className="rounded-xl border border-red-300/15 bg-red-400/[0.04] px-3 py-2 text-[11.5px] font-medium text-red-200/80 hover:bg-red-400/[0.08]"
+                className="rounded-xl border border-red-300/15 bg-red-400/[0.04] px-3 py-2 text-[13px] font-medium text-red-200/80 hover:bg-red-400/[0.08]"
               >
                 Stop team
               </button>
@@ -193,7 +227,7 @@ export function GroupChatPage() {
             <button
               type="button"
               onClick={() => setEditing(true)}
-              className="rounded-xl border border-white/[0.08] px-3 py-2 text-[11.5px] font-medium text-[#AAAAB0] hover:bg-white/5"
+              className="rounded-xl border border-white/[0.08] px-3 py-2 text-[13px] font-medium text-[#AAAAB0] hover:bg-white/5"
             >
               Manage
             </button>
@@ -208,31 +242,57 @@ export function GroupChatPage() {
           </div>
         ) : null}
 
-        <div className="rk-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-          <div className="mx-auto flex w-full max-w-[880px] flex-col gap-4">
-            {room?.messages.map((message) => (
-              <GroupMessageRow key={message.id} message={message} memberById={memberById} />
-            ))}
-            {!room?.messages.length ? (
-              <div className="mx-auto mt-14 max-w-[520px] text-center">
-                <AvatarStack members={room?.members ?? []} size={44} />
-                <h2 className="mt-4 text-[17px] font-semibold text-[#E6E6E9]">Start the room</h2>
-                <p className="mt-2 text-[12.5px] leading-relaxed text-[#747479]">
-                  Mention one specialist, use @all for a roundtable, or ask normally and FlowBots
-                  will route the turn to the most relevant teammates.
-                </p>
-              </div>
-            ) : null}
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={scroll.viewport}
+            onScroll={scroll.onScroll}
+            className="rk-scroll h-full overflow-y-auto overscroll-contain px-4 py-5 sm:px-8"
+          >
+            <div ref={scroll.content} className="mx-auto flex w-full max-w-[880px] flex-col gap-4">
+              {room?.messages.map((message, index) => {
+                const day = daySeparator(message.createdAt, room.messages[index - 1]?.createdAt);
+                return (
+                  <div key={message.id} className="flex flex-col gap-4">
+                    {day ? (
+                      <div className="self-center text-[12px] text-[#77777D]">{day}</div>
+                    ) : null}
+                    <GroupMessageRow
+                      message={message}
+                      member={message.botId ? memberById.get(message.botId) : undefined}
+                    />
+                  </div>
+                );
+              })}
+              {room && !room.messages.length ? (
+                <div className="mx-auto mt-[8vh] flex max-w-[520px] flex-col items-center text-center">
+                  <AvatarStack members={room.members} size={44} />
+                  <h2 className="mt-4 text-[19px] font-semibold text-[#E6E6E9]">Start the room</h2>
+                  <p className="mt-2 text-[14px] leading-relaxed text-[#9A9AA0]">
+                    Mention one specialist, use @all for a roundtable, or ask normally and FlowBots
+                    will route the turn to the most relevant teammates.
+                  </p>
+                </div>
+              ) : null}
+            </div>
           </div>
+          {scroll.away ? (
+            <button
+              type="button"
+              onClick={() => scroll.toEnd(true)}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-[#303035] bg-[#1A1A1D] px-4 py-2 text-[13px] text-[#DFDFE2] shadow-[0_10px_30px_rgba(0,0,0,.45)] hover:bg-[#242428]"
+            >
+              ↓ Latest
+            </button>
+          ) : null}
         </div>
 
-        <div className="border-t border-[#151517] bg-[#080809] px-5 pb-5 pt-3 sm:px-8">
+        <div className="border-t border-[#151517] bg-[#080809] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-8 sm:pb-5">
           <div className="mx-auto w-full max-w-[900px]">
-            <div className="mb-2 flex flex-wrap gap-1.5">
+            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap">
               <button
                 type="button"
                 onClick={() => mention("all")}
-                className="rounded-full border border-[#BDF268]/15 bg-[#BDF268]/[0.035] px-2.5 py-1 text-[10.5px] font-medium text-[#AFCF7F] hover:bg-[#BDF268]/[0.07]"
+                className="rounded-full border border-[#BDF268]/15 bg-[#BDF268]/[0.035] shrink-0 px-3 py-1.5 text-[12.5px] font-medium text-[#AFCF7F] hover:bg-[#BDF268]/[0.07]"
               >
                 @all
               </button>
@@ -241,48 +301,36 @@ export function GroupChatPage() {
                   key={member.botId}
                   type="button"
                   onClick={() => mention(member.name)}
-                  className="rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 text-[10.5px] text-[#88888E] hover:bg-white/[0.05] hover:text-[#C8C8CD]"
+                  className="rounded-full border border-white/[0.07] bg-white/[0.02] shrink-0 px-3 py-1.5 text-[12.5px] text-[#A0A0A6] hover:bg-white/[0.05] hover:text-[#C8C8CD]"
                 >
                   @{member.name}
                 </button>
               ))}
             </div>
-            {error ? (
-              <div className="mb-2 rounded-xl border border-red-300/15 bg-red-400/[0.04] px-3 py-2 text-[11.5px] text-red-200/75">
-                {error}
-              </div>
-            ) : null}
-            <div className="flex min-h-[58px] items-end gap-2 rounded-[20px] border border-[#252528] bg-[#101012] p-2.5 pl-4 shadow-lg">
-              <textarea
-                value={draft}
-                onChange={(event) => setDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void send();
+            <Composer
+              value={draft}
+              onChange={setDraft}
+              onSend={() => void send()}
+              sending={sending}
+              sendLabel="Send group message"
+              placeholder={room ? `Message ${room.name}` : "Message group"}
+              focusKey={room?.id}
+              error={error}
+              onFiles={(files) =>
+                void readFilesAsText(files).then((contexts) =>
+                  setDraft((current) => [current.trim(), ...contexts].filter(Boolean).join("\n\n")),
+                )
+              }
+              trailing={
+                <VoiceControls
+                  scopeKey={groupChatId ?? room?.id ?? "no-group-chat"}
+                  onTranscript={(text) =>
+                    setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`)
                   }
-                }}
-                placeholder={room ? `Message ${room.name}` : "Message group"}
-                rows={1}
-                className="max-h-36 min-h-[36px] flex-1 resize-none bg-transparent py-2 text-[14px] text-[#E8E8EA] outline-none placeholder:text-[#55555A]"
-              />
-              <VoiceControls
-                scopeKey={groupChatId ?? room?.id ?? "no-group-chat"}
-                onTranscript={(text) =>
-                  setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`)
-                }
-                latestReply={latestBotReply}
-              />
-              <button
-                type="button"
-                aria-label="Send group message"
-                onClick={() => void send()}
-                disabled={!draft.trim() || sending}
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#F0F0F2] text-[#111113] disabled:opacity-30"
-              >
-                ↑
-              </button>
-            </div>
+                  latestReply={latestBotReply}
+                />
+              }
+            />
           </div>
         </div>
       </main>
@@ -294,18 +342,9 @@ export function GroupChatPage() {
           initialBotIds={room.members.map((member) => member.botId)}
           mode="manage"
           onSave={updateGroup}
+          onDelete={removeGroup}
           onClose={() => setEditing(false)}
         />
-      ) : null}
-
-      {editing && room ? (
-        <button
-          type="button"
-          onClick={() => void removeGroup()}
-          className="fixed bottom-6 left-[306px] z-[95] rounded-xl border border-red-300/15 bg-[#171012] px-3 py-2 text-[11px] text-red-200/70"
-        >
-          Delete group
-        </button>
       ) : null}
     </div>
   );
@@ -324,14 +363,13 @@ function latestGroupBotReply(messages: GroupChatMessage[]) {
   return "";
 }
 
-function GroupMessageRow({
+const GroupMessageRow = memo(function GroupMessageRow({
   message,
-  memberById,
+  member: bot,
 }: {
   message: GroupChatMessage;
-  memberById: Map<string, GroupChatSnapshot["members"][number]>;
+  member: GroupChatMember | undefined;
 }) {
-  const bot = message.botId ? memberById.get(message.botId) : undefined;
   const author =
     message.authorName ?? bot?.name ?? (message.authorKind === "user" ? "You" : "FlowBots");
   const color = message.authorColor ?? bot?.color ?? "#A0A0A6";
@@ -342,14 +380,18 @@ function GroupMessageRow({
       className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
     >
       {!isUser ? <BotAvatar color={color} size={34} state="idle" label={author} /> : null}
-      <div className={`max-w-[78%] ${isUser ? "items-end" : "items-start"}`}>
+      <div className={`min-w-0 max-w-[88%] sm:max-w-[78%] ${isUser ? "items-end" : "items-start"}`}>
         {!isUser ? (
-          <div className="mb-1.5 flex items-center gap-2 text-[11px] font-medium" style={{ color }}>
+          <div
+            className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium"
+            style={{ color }}
+          >
             {author}
+            <span className="font-normal text-[#85858A]">{clockTime(message.createdAt)}</span>
           </div>
         ) : null}
         <div
-          className={`space-y-2 rounded-[18px] px-4 py-3 text-[14px] leading-relaxed ${
+          className={`space-y-2 rounded-[18px] px-4 py-3 text-[15px] leading-relaxed [overflow-wrap:anywhere] ${
             isUser
               ? "bg-[#ECECEE] text-[#171719]"
               : "border border-white/[0.06] bg-[#171719] text-[#DEDEE1]"
@@ -362,7 +404,7 @@ function GroupMessageRow({
       </div>
     </div>
   );
-}
+});
 
 function GroupBlock({
   block,

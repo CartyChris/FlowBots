@@ -97,7 +97,7 @@ export function VoiceControls({
 
   return (
     <fieldset
-      className="relative m-0 flex shrink-0 items-center gap-1.5 border-0 p-0"
+      className="relative m-0 flex shrink-0 items-center gap-0.5 border-0 p-0"
       aria-label="Voice controls"
     >
       <button
@@ -105,9 +105,9 @@ export function VoiceControls({
         aria-label={status === "listening" ? "Stop voice input" : "Start voice input"}
         title={status === "listening" ? "Stop voice input" : "Voice input"}
         onClick={status === "listening" ? stop : beginVoice}
-        className="grid h-9 w-9 place-items-center rounded-full border border-[#313136] text-[#BEBEC3] hover:bg-white/[0.06] disabled:opacity-35"
+        className="grid h-9 w-8 place-items-center rounded-full text-[#A8A8AD] hover:bg-white/[0.06] hover:text-white sm:w-9 disabled:opacity-35"
       >
-        {status === "listening" ? "■" : "◉"}
+        {status === "listening" ? "■" : <MicIcon />}
         <span className="sr-only">
           Speech recognition may send audio to your browser vendor; FlowBots does not claim it is
           offline.
@@ -119,9 +119,9 @@ export function VoiceControls({
         title="Read aloud last reply"
         disabled={!speechAvailable || !latestReply.trim()}
         onClick={readAloud}
-        className="grid h-9 w-9 place-items-center rounded-full border border-[#313136] text-[#BEBEC3] hover:bg-white/[0.06] disabled:opacity-35"
+        className="grid h-9 w-8 place-items-center rounded-full text-[#A8A8AD] hover:bg-white/[0.06] hover:text-white sm:w-9 disabled:opacity-35"
       >
-        ◌
+        <SpeakerIcon />
       </button>
       {active ? (
         <button
@@ -142,7 +142,7 @@ export function VoiceControls({
         </span>
       ) : null}
       {disclosureOpen ? (
-        <div className="absolute bottom-full right-0 z-20 mb-2 w-72 rounded-xl border border-[#34343A] bg-[#18181C] p-3 text-xs shadow-xl">
+        <div className="absolute right-0 bottom-full z-20 mb-2 w-72 max-w-[80vw] rounded-xl border border-[#34343A] bg-[#18181C] p-3 text-xs shadow-xl">
           <p className="leading-relaxed text-[#D9D9DD]">
             Speech recognition may send audio to your browser vendor. FlowBots does not claim this
             is offline. Only the final transcript is added to your draft; it is never sent
@@ -169,3 +169,28 @@ export function VoiceControls({
     </fieldset>
   );
 }
+
+function Icon({ path }: { path: string }) {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+const MicIcon = () => (
+  <Icon path="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+);
+const SpeakerIcon = () => (
+  <Icon path="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+);

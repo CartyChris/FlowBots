@@ -148,9 +148,9 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-[rgba(4,4,5,.62)] p-10">
-      <div className="flex h-[800px] w-[1080px] max-w-full flex-col overflow-hidden rounded-[26px] border border-[#232326] bg-[#141416] shadow-[0_40px_90px_rgba(0,0,0,.55)]">
-        <div className="flex items-start justify-between border-b border-[#202023] px-8 py-6">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-[rgba(4,4,5,.62)] md:p-8">
+      <div className="flex h-full w-full md:h-[800px] md:max-h-full md:w-[1080px] max-w-full flex-col overflow-hidden md:rounded-[26px] md:border border-[#232326] bg-[#141416] shadow-[0_40px_90px_rgba(0,0,0,.55)]">
+        <div className="flex items-start justify-between border-b border-[#202023] px-5 md:px-8 py-6">
           <div>
             <div className="text-2xl font-medium text-[#F1F1F2]">Connections</div>
             <p className="mt-1 text-[13.5px] text-[#7A7A80]">
@@ -162,7 +162,7 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
             type="button"
             aria-label="Close plugins"
             onClick={onClose}
-            className="text-[#85858A]"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[#9A9AA0] hover:bg-[#232327] hover:text-white"
           >
             ✕
           </button>
@@ -171,7 +171,7 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
         <div
           role="tablist"
           aria-label="Connection type"
-          className="flex gap-2 border-b border-[#202023] px-8 py-3"
+          className="flex gap-2 border-b border-[#202023] px-5 md:px-8 py-3"
         >
           <button
             type="button"
@@ -201,9 +201,9 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
           <GitHubExtensions />
         ) : (
           <>
-            <div className="border-b border-[#202023] px-8 py-5">
+            <div className="border-b border-[#202023] px-5 md:px-8 py-5">
               <div className="flex flex-wrap items-end gap-3">
-                <label className="min-w-[320px] flex-1 text-[12.5px] text-[#85858A]">
+                <label className="min-w-[min(320px,100%)] flex-1 text-[12.5px] text-[#85858A]">
                   Composio API key
                   <input
                     type="password"
@@ -243,7 +243,7 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
               </p>
             </div>
 
-            <div className="px-8 pt-4">
+            <div className="px-5 md:px-8 pt-4">
               <div role="tablist" aria-label="Connection catalog view" className="mb-3 flex gap-2">
                 {(["all", "connected"] as CatalogView[]).map((option) => (
                   <button
@@ -270,7 +270,7 @@ export function PluginsOverlay({ onClose }: { onClose: () => void }) {
                 className="w-full rounded-[13px] border border-[#26262A] bg-[#101012] px-4 py-3 text-[15px] text-[#ECECEE] outline-none disabled:opacity-40"
               />
             </div>
-            <div className="rk-scroll flex-1 overflow-y-auto px-8 py-6">
+            <div className="rk-scroll flex-1 overflow-y-auto px-5 md:px-8 py-6">
               {error ? <p className="mb-4 text-sm text-[#C94244]">{error}</p> : null}
               {!loading && !status.configured ? (
                 <div className="rounded-[16px] border border-dashed border-[#2A2A2E] p-6 text-[#78787E]">

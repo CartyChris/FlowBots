@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { desktopBridge } from "../lib/desktop";
 import { DOCKER_SETUP_STORAGE_KEY, dockerSetupPrompt } from "../lib/docker-setup";
 import { rpc } from "../lib/rpc";
-import { CreativeRuntimeHost } from "./CreativeRuntimeHost.js";
 
-export function HostComputerPrompt() {
+// Started at once, but never in the way of the chat list and message box.
+const creativeRuntime = import("./CreativeRuntimeHost.js");
+const CreativeRuntimeHost = lazy(() =>
+  creativeRuntime.then((module) => ({ default: module.CreativeRuntimeHost })),
+);
+
+export function HostComputerPrompt({ panelOpen = false }: { panelOpen?: boolean }) {
   const desktop = desktopBridge();
   const { botId } = useParams();
   const [open, setOpen] = useState(false);
@@ -61,10 +66,12 @@ export function HostComputerPrompt() {
 
   return (
     <>
-      <CreativeRuntimeHost />
+      <Suspense fallback={null}>
+        <CreativeRuntimeHost panelOpen={panelOpen} />
+      </Suspense>
       {open ? (
         <div className="absolute inset-0 z-40 grid place-items-center bg-[#050506]/80 px-6">
-          <div className="w-[460px] rounded-[20px] border border-[#26262A] bg-[#121214] p-6">
+          <div className="w-full max-w-[460px] rounded-[20px] border border-[#26262A] bg-[#121214] p-6">
             <h2 className="font-medium text-[#F1F1F2] text-[22px]">Where should bots run?</h2>
             <p className="mt-2 text-[#85858A] text-[14px] leading-relaxed">
               Docker is the default: each bot gets an isolated Linux desktop with a browser.

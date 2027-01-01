@@ -9,6 +9,7 @@ export function GroupChatEditor({
   initialBotIds = [],
   mode = "create",
   onSave,
+  onDelete,
   onClose,
 }: {
   bots: Bot[];
@@ -16,6 +17,7 @@ export function GroupChatEditor({
   initialBotIds?: string[];
   mode?: "create" | "manage";
   onSave: (input: { name: string; botIds: string[] }) => Promise<void>;
+  onDelete?: () => Promise<void>;
   onClose: () => void;
 }) {
   const connected = useMemo(
@@ -26,6 +28,7 @@ export function GroupChatEditor({
   const [name, setName] = useState(initialName);
   const [selected, setSelected] = useState(() => new Set(initialBotIds));
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function toggle(botId: string) {
@@ -60,7 +63,7 @@ export function GroupChatEditor({
   }
 
   return (
-    <div className="fixed inset-0 z-[90] grid place-items-center bg-black/75 p-5 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[90] grid place-items-center overflow-y-auto bg-black/75 p-3 sm:p-5 backdrop-blur-sm">
       <section className="w-full max-w-[560px] overflow-hidden rounded-[24px] border border-white/10 bg-[#101012] shadow-2xl">
         <header className="flex items-start justify-between border-b border-white/[0.07] px-6 py-5">
           <div>
@@ -149,7 +152,53 @@ export function GroupChatEditor({
           ) : null}
         </div>
 
+        {confirming && onDelete ? (
+          <div
+            role="alertdialog"
+            aria-label="Delete this group chat?"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-[#3A1F14] bg-[#1A100C] px-6 py-4"
+          >
+            <p className="text-[13.5px] text-[#D9C4B8]">
+              Delete this room and its messages? The bots themselves stay.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                className="rounded-xl px-3 py-2 text-[13px] text-[#B9B9BE]"
+              >
+                Keep it
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setSaving(true);
+                  void onDelete().catch((cause: unknown) => {
+                    setSaving(false);
+                    setConfirming(false);
+                    setError(
+                      cause instanceof Error ? cause.message : "Could not delete this room.",
+                    );
+                  });
+                }}
+                className="rounded-xl bg-[#C94A06] px-4 py-2 text-[13px] font-medium text-white disabled:opacity-50"
+              >
+                Delete room
+              </button>
+            </div>
+          </div>
+        ) : null}
         <footer className="flex justify-end gap-2 border-t border-white/[0.07] px-6 py-4">
+          {onDelete ? (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              className="mr-auto rounded-xl px-3 py-2.5 text-[12.5px] text-[#F08A4B] hover:bg-white/5"
+            >
+              Delete group
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onClose}

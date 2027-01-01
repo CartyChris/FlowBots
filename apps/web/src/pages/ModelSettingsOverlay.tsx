@@ -1,6 +1,7 @@
 import { Button } from "@rakazo/ui-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "../lib/rpc";
+import { ModelBackupSection } from "./ModelBackupSection";
 
 type CatalogEntry = Awaited<ReturnType<typeof rpc.models.list>>[number];
 type Credential = Awaited<ReturnType<typeof rpc.models.credentials>>[number];
@@ -205,16 +206,16 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="absolute inset-0 z-40 flex items-center justify-center bg-[rgba(4,4,5,.68)] p-10">
-      <div className="flex h-[760px] w-[980px] max-w-full overflow-hidden rounded-[26px] border border-[#232326] bg-[#141416] shadow-[0_40px_90px_rgba(0,0,0,.55)]">
-        <aside className="w-[300px] shrink-0 border-r border-[#202023] p-6">
-          <div className="mb-5 flex items-center justify-between">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-[rgba(4,4,5,.68)] md:p-8">
+      <div className="flex h-full w-full md:h-[760px] md:max-h-full md:w-[980px] max-w-full flex-col overflow-hidden md:flex-row md:rounded-[26px] md:border border-[#232326] bg-[#141416] shadow-[0_40px_90px_rgba(0,0,0,.55)]">
+        <aside className="flex shrink-0 flex-col border-[#202023] p-4 pt-[max(16px,env(safe-area-inset-top))] max-md:border-b md:w-[300px] md:border-r md:p-6">
+          <div className="mb-3 flex items-center justify-between md:mb-5">
             <h2 className="font-medium text-2xl text-[#F1F1F2]">Models</h2>
             <button
               type="button"
               aria-label="Close model settings"
               onClick={close}
-              className="text-[#85858A]"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[#9A9AA0] hover:bg-[#232327] hover:text-white"
             >
               ✕
             </button>
@@ -223,9 +224,9 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search providers"
-            className="mb-4 w-full rounded-[11px] border border-[#29292D] bg-[#0E0E10] px-3.5 py-2.5 text-[14px] text-[#ECECEE] outline-none"
+            className="mb-3 w-full rounded-[11px] border border-[#29292D] bg-[#0E0E10] px-3.5 py-2.5 text-[14px] text-[#ECECEE] outline-none"
           />
-          <div className="rk-scroll max-h-[610px] overflow-y-auto">
+          <div className="rk-scroll min-h-0 flex-1 overflow-y-auto max-md:max-h-[150px]">
             {providers.map((row) => {
               const connected = credentials.some(
                 (credential) => credential.provider === row.id && credential.hasKey,
@@ -253,88 +254,19 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
           </div>
         </aside>
 
-        <section className="rk-scroll min-w-0 flex-1 overflow-y-auto p-8">
-          <div className="mb-7 rounded-[18px] border border-[#BDF268]/20 bg-[#BDF268]/[0.045] p-5">
-            <p className="font-semibold text-[#BDF268] text-[10px] uppercase tracking-[0.2em]">
-              Catalog escape hatch
-            </p>
-            <h3 className="mt-2 font-medium text-lg text-[#F1F1F2]">Add custom model</h3>
-            <p className="mt-1 text-[#85858A] text-[12.5px] leading-5">
-              Type any hosted provider/model identifier even when it is not in the discovered
-              catalog. FlowBots persists the credential through the same encrypted model connection
-              path.
-            </p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
-                Custom provider ID
-                <input
-                  aria-label="Custom provider ID"
-                  value={customProvider}
-                  onChange={(event) => setCustomProvider(event.target.value)}
-                  placeholder="openrouter"
-                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
-                />
-              </label>
-              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
-                Custom model ID
-                <input
-                  aria-label="Custom model ID"
-                  value={customModelId}
-                  onChange={(event) => setCustomModelId(event.target.value)}
-                  placeholder="vendor/model-name"
-                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
-                />
-              </label>
-              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
-                Custom provider label
-                <input
-                  aria-label="Custom provider label"
-                  value={customLabel}
-                  onChange={(event) => setCustomLabel(event.target.value)}
-                  placeholder="My provider (optional)"
-                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 text-[#ECECEE] text-[13px] outline-none"
-                />
-              </label>
-              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
-                Custom provider API key
-                <input
-                  aria-label="Custom provider API key"
-                  type="password"
-                  value={customApiKey}
-                  onChange={(event) => setCustomApiKey(event.target.value)}
-                  placeholder="Provider API key"
-                  autoComplete="off"
-                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
-                />
-              </label>
-            </div>
-            <Button
-              type="button"
-              className="mt-4"
-              disabled={
-                pending ||
-                !customProvider.trim() ||
-                !customModelId.trim() ||
-                customApiKey.trim().length < 8
-              }
-              onClick={() => void addCustomModel()}
-            >
-              {pending ? "Saving…" : "Add custom model"}
-            </Button>
-          </div>
-
+        <section className="rk-scroll min-w-0 flex-1 overflow-y-auto p-5 pb-[max(24px,env(safe-area-inset-bottom))] md:p-8">
           {loading ? <p className="text-[#85858A]">Loading model catalog…</p> : null}
           {!loading && !selected ? (
             <p className="text-[#85858A]">
-              No catalog model is selected. You can still add one manually above.
+              No catalog model is selected. You can still add one manually below.
             </p>
           ) : null}
           {selected ? (
             <>
               <div className="mb-6">
-                <div className="text-[#77777D] text-[13px]">Provider</div>
+                <div className="text-[#8A8A90] text-[13px]">Provider</div>
                 <div className="mt-1 font-medium text-[#F1F1F2] text-xl">{providerName}</div>
-                <div className="mt-1 text-[#77777D] text-[13px]">
+                <div className="mt-1 text-[#8A8A90] text-[13px]">
                   Current default:{" "}
                   {current.provider && current.model
                     ? `${current.provider} · ${current.model}`
@@ -362,7 +294,7 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <div className="text-[14.5px] text-[#ECECEE]">{providerCredential.label}</div>
-                      <div className="mt-1 text-[#77777D] text-[12.5px]">
+                      <div className="mt-1 text-[#8A8A90] text-[12.5px]">
                         Credential is encrypted and never displayed after saving.
                       </div>
                     </div>
@@ -444,8 +376,86 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
               </Button>
             </>
           ) : null}
-          {notice ? <p className="mt-5 text-[#63D27B] text-[13.5px]">{notice}</p> : null}
-          {error ? <p className="mt-5 text-[#D66B6D] text-[13.5px]">{error}</p> : null}
+          {notice ? (
+            <p role="status" className="mt-5 text-[#63D27B] text-[13.5px]">
+              {notice}
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="mt-5 text-[#D66B6D] text-[13.5px]">
+              {error}
+            </p>
+          ) : null}
+          <ModelBackupSection
+            credentials={credentials}
+            currentProvider={current.provider}
+            loading={loading}
+          />
+          <div className="mt-7 rounded-[18px] border border-[#242428] bg-[#101012] p-5">
+            <h3 className="font-medium text-lg text-[#F1F1F2]">Add custom model</h3>
+            <p className="mt-1 text-[#85858A] text-[12.5px] leading-5">
+              Type any hosted provider/model identifier even when it is not in the discovered
+              catalog. FlowBots persists the credential through the same encrypted model connection
+              path.
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
+                Custom provider ID
+                <input
+                  aria-label="Custom provider ID"
+                  value={customProvider}
+                  onChange={(event) => setCustomProvider(event.target.value)}
+                  placeholder="openrouter"
+                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
+                />
+              </label>
+              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
+                Custom model ID
+                <input
+                  aria-label="Custom model ID"
+                  value={customModelId}
+                  onChange={(event) => setCustomModelId(event.target.value)}
+                  placeholder="vendor/model-name"
+                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
+                />
+              </label>
+              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
+                Custom provider label
+                <input
+                  aria-label="Custom provider label"
+                  value={customLabel}
+                  onChange={(event) => setCustomLabel(event.target.value)}
+                  placeholder="My provider (optional)"
+                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 text-[#ECECEE] text-[13px] outline-none"
+                />
+              </label>
+              <label className="grid gap-1.5 text-[#85858A] text-[12px]">
+                Custom provider API key
+                <input
+                  aria-label="Custom provider API key"
+                  type="password"
+                  value={customApiKey}
+                  onChange={(event) => setCustomApiKey(event.target.value)}
+                  placeholder="Provider API key"
+                  autoComplete="off"
+                  className="rounded-[11px] border border-[#303136] bg-[#0B0B0D] px-3.5 py-3 font-mono text-[#ECECEE] text-[13px] outline-none"
+                />
+              </label>
+            </div>
+            <Button
+              type="button"
+              className="mt-4"
+              disabled={
+                pending ||
+                !customProvider.trim() ||
+                !customModelId.trim() ||
+                customApiKey.trim().length < 8
+              }
+              onClick={() => void addCustomModel()}
+            >
+              {pending ? "Saving…" : "Add custom model"}
+            </Button>
+          </div>
         </section>
       </div>
     </div>
