@@ -40,10 +40,14 @@ let stoppingForQuit = false;
 let recentServers: ServerRuntimeProfile[] = [];
 let lastProfile: RuntimeProfile | null = null;
 let lastRuntimeError = "";
+let reopening: ServerRuntimeProfile | undefined;
 
 const reconnector = new RuntimeReconnector({
   probe: (target) => probeRuntimeOrigin(target),
-  reconnect: async (profile) => session?.choose(profile),
+  reconnect: async (profile) => {
+    reopening = profile;
+    await session?.choose(profile);
+  },
 });
 
 function windowFrom(event: Electron.IpcMainInvokeEvent) {
@@ -364,6 +368,8 @@ app.whenReady().then(async () => {
   ipcMain.handle("desktop.runtime.stopReconnect", (event) => {
     assertTrustedRuntimeSender(event);
     reconnector.stop();
+    // The server may have answered a moment ago, with its page already on the way.
+    if (reopening && session?.cancel(reopening)) event.sender.stop();
   });
   ipcMain.handle("desktop.runtime.copyDiagnostics", (event) => {
     assertTrustedRuntimeSender(event);

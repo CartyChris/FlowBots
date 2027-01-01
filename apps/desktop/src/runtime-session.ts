@@ -26,6 +26,7 @@ const REPLACED: RuntimeSelectionResult = {
 export class DesktopRuntimeSession {
   private active?: ActiveRuntime;
   private attempt = 0;
+  private pending?: RuntimeProfile;
 
   constructor(private readonly deps: DesktopRuntimeSessionDeps) {}
 
@@ -40,6 +41,7 @@ export class DesktopRuntimeSession {
   async choose(profile: RuntimeProfile): Promise<RuntimeSelectionResult> {
     const attempt = ++this.attempt;
     const replaced = () => attempt !== this.attempt;
+    this.pending = profile;
     await this.releaseActive();
 
     let next: ActiveRuntime | undefined;
@@ -69,7 +71,17 @@ export class DesktopRuntimeSession {
       const message = runtimeErrorMessage(error);
       await this.deps.showLauncher(message);
       return { ok: false, error: message };
+    } finally {
+      if (!replaced()) this.pending = undefined;
     }
+  }
+
+  /** Drops this exact attempt if it is still connecting. A different choice is left alone. */
+  cancel(profile: RuntimeProfile): boolean {
+    if (this.pending !== profile) return false;
+    this.attempt += 1;
+    this.pending = undefined;
+    return true;
   }
 
   async showLauncher(): Promise<void> {

@@ -111,6 +111,30 @@ describe("desktop runtime session", () => {
     expect(h.liteStop).not.toHaveBeenCalled();
   });
 
+  test("cancelling drops only the attempt it names, without showing the launcher again", async () => {
+    const h = harness();
+    const server = { mode: "remote" as const, serverUrl: "https://back.example" };
+    let answer: (value: { ok: true }) => void = () => undefined;
+    h.probe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const opening = h.session.choose(server);
+    await vi.waitFor(() => expect(h.probe).toHaveBeenCalledTimes(1));
+    expect(h.session.cancel({ ...server })).toBe(false);
+    expect(h.session.cancel(server)).toBe(true);
+    answer({ ok: true });
+    await expect(opening).resolves.toMatchObject({ ok: false });
+    expect(h.navigate).not.toHaveBeenCalled();
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.showLauncher).not.toHaveBeenCalled();
+
+    await h.session.choose(server);
+    expect(h.session.cancel(server)).toBe(false);
+  });
+
   test("quitting while Lite starts stops the runtime instead of leaving it behind", async () => {
     const h = harness();
     let finishStart: () => void = () => undefined;
