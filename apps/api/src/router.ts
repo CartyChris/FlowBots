@@ -1538,18 +1538,59 @@ async function groupChatSummaries(deps: RouterDeps, actor: Actor): Promise<Group
   const rooms = await deps.prisma.groupChat.findMany({
     where: { workspaceId: actor.workspaceId, userId: actor.userId },
     orderBy: { updatedAt: "desc" },
-    select: { id: true },
+    include: {
+      members: { orderBy: { position: "asc" }, include: { bot: true } },
+      messages: { orderBy: { seq: "desc" }, take: 1, select: { blocks: true } },
+    },
   });
-  const snapshots = await Promise.all(rooms.map((room) => groupChatSnapshot(deps, actor, room.id)));
-  return snapshots.map((room) => ({
-    id: room.id,
-    name: room.name,
-    members: room.members,
-    preview: groupMessagePreview(room.messages.at(-1)?.blocks ?? []),
-    activeCount: room.activeRuns.length,
-    createdAt: room.createdAt,
-    updatedAt: room.updatedAt,
-  }));
+  if (rooms.length === 0) return [];
+  const activeRuns = await deps.prisma.run.findMany({
+    where: {
+      groupChatId: { in: rooms.map((room) => room.id) },
+      status: { in: [...ACTIVE_RUN_STATUSES] },
+    },
+    select: { groupChatId: true, botId: true, status: true },
+  });
+  const bots = new Map(
+    rooms.flatMap((room) => room.members.map(({ bot }) => [bot.id, bot] as const)),
+  );
+  const present = await hydrateBotPresence(deps.prisma, actor, [...bots.values()]);
+  const presenceByBot = new Map(present.map((bot) => [bot.id, bot.presence]));
+  return rooms.map((room) => {
+    const runs = activeRuns.filter((run) => run.groupChatId === room.id);
+    const statusByBot = new Map(runs.map((run) => [run.botId, run.status]));
+    return {
+      id: room.id,
+      name: room.name,
+      members: room.members.map(({ bot, position }) =>
+        groupMember(bot, position, statusByBot.get(bot.id), presenceByBot.get(bot.id)),
+      ),
+      preview: groupMessagePreview(
+        (room.messages[0]?.blocks ?? []) as GroupChatSnapshot["messages"][number]["blocks"],
+      ),
+      activeCount: runs.length,
+      createdAt: room.createdAt.toISOString(),
+      updatedAt: room.updatedAt.toISOString(),
+    };
+  });
+}
+
+function groupMember(
+  bot: { id: string; name: string; title: string; description: string; color: string },
+  position: number,
+  status: string | undefined,
+  presence: GroupChatSnapshot["members"][number]["presence"],
+): GroupChatSnapshot["members"][number] {
+  return {
+    botId: bot.id,
+    name: bot.name,
+    title: bot.title,
+    description: bot.description,
+    color: bot.color,
+    status: status ?? "idle",
+    presence,
+    position,
+  };
 }
 
 async function groupChatSnapshot(
@@ -1561,10 +1602,12 @@ async function groupChatSnapshot(
     where: { id: groupChatId, workspaceId: actor.workspaceId, userId: actor.userId },
     include: {
       members: { orderBy: { position: "asc" }, include: { bot: true } },
-      messages: { orderBy: { seq: "asc" }, take: 500 },
+      // Newest first, so a long-running room shows its latest messages rather than its oldest.
+      messages: { orderBy: { seq: "desc" }, take: 500 },
     },
   });
   if (!room) throw new IsolationError();
+  room.messages.reverse();
   const activeRuns = await deps.prisma.run.findMany({
     where: { groupChatId: room.id, status: { in: [...ACTIVE_RUN_STATUSES] } },
     orderBy: { createdAt: "asc" },
@@ -1580,16 +1623,9 @@ async function groupChatSnapshot(
   return {
     id: room.id,
     name: room.name,
-    members: room.members.map(({ bot, position }) => ({
-      botId: bot.id,
-      name: bot.name,
-      title: bot.title,
-      description: bot.description,
-      color: bot.color,
-      status: activeByBot.get(bot.id) ?? "idle",
-      presence: presenceByBot.get(bot.id),
-      position,
-    })),
+    members: room.members.map(({ bot, position }) =>
+      groupMember(bot, position, activeByBot.get(bot.id), presenceByBot.get(bot.id)),
+    ),
     messages: room.messages.map((message) => ({
       id: message.id,
       groupChatId: message.groupChatId,

@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { MessageBlock, ThreadMessageSchema } from "./events.js";
+import { MessageBlock, MessageRole, ThreadMessageSchema } from "./events.js";
 import { Id, MemoryScope, RunStatus, SandboxKind } from "./ids.js";
 import { BotPresenceSnapshotSchema } from "./presence.js";
 
@@ -67,6 +67,10 @@ export const BotSchema = z.object({
   preview: z.string(),
   status: z.string(),
   presence: BotPresenceSnapshotSchema.optional(),
+  /** Newest message of the bot's own thread, for unread marks and list times. */
+  lastMessage: z
+    .object({ seq: z.number().int().nonnegative(), role: MessageRole, createdAt: z.string() })
+    .optional(),
   updatedAt: z.string(),
   createdAt: z.string(),
 });
