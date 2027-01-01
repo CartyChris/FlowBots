@@ -734,6 +734,7 @@ export function ShellPage() {
               <BotAvatar
                 color={bot.color}
                 size={38}
+                effects={false}
                 state={
                   bot.presence
                     ? botAvatarStateForPresence(bot.presence.state)
@@ -1551,13 +1552,7 @@ const EMPTY_CHAT_IDEAS = [
 function EmptyChat({ bot, onPick }: { bot: Bot; onPick: (text: string) => void }) {
   return (
     <div className="mx-auto flex max-w-[520px] flex-col items-center px-2 pt-[9vh] text-center">
-      <BotAvatar
-        color={bot.color}
-        size={72}
-        state="happy"
-        label={bot.name}
-        effects={false}
-      />
+      <BotAvatar color={bot.color} size={72} state="happy" label={bot.name} effects={false} />
       <h2 className="mt-5 font-medium text-[#F1F1F2] text-[20px]">
         What should {bot.name} do first?
       </h2>

@@ -14,8 +14,8 @@ export function WelcomePage() {
             <span className="h-6 w-[11px] rounded-full bg-[#101012]" />
             <span className="h-6 w-[11px] rounded-full bg-[#101012]" />
           </div>
-          <div className="text-[48px] md:text-[76px] leading-none tracking-[-0.03em] text-white">
-            FlowBots
+          <div className="text-[48px] leading-none tracking-[-0.03em] text-white md:text-[76px]">
+            <div>FlowBots</div>
           </div>
         </div>
         <p className="max-w-[600px] text-center px-6 text-[20px] md:text-[27px] leading-[1.4] text-[#E4E4E6]">

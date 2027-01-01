@@ -529,6 +529,7 @@ function AvatarStack({ members, size }: { members: GroupChatMember[]; size: numb
           <BotAvatar
             color={member.color}
             size={size}
+            effects={false}
             state={botAvatarStateForPresence(member.presence?.state ?? "idle")}
             label={member.name}
           />
