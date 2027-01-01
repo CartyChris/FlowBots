@@ -940,7 +940,7 @@ export function ShellPage() {
           <button
             type="button"
             onClick={() => setPanel("settings")}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+            className="flex min-w-0 max-w-[45%] items-center gap-3 text-left"
           >
             {active ? (
               <BotAvatar
@@ -971,6 +971,8 @@ export function ShellPage() {
               <span aria-hidden="true">👋</span>
             </button>
           ) : null}
+          {/* Keeps the name and Nudge on the left: the studio toolbar floats over the right side. */}
+          <span className="flex-1" />
           <button
             type="button"
             title="Agent computer"
