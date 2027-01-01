@@ -35,7 +35,12 @@ describe("desktop preload bridge", () => {
       {
         platform: string;
         window: Record<string, () => Promise<unknown>>;
-        runtime: { choose(profile: unknown): Promise<unknown>; showLauncher(): Promise<unknown> };
+        runtime: {
+          choose(profile: unknown): Promise<unknown>;
+          showLauncher(): Promise<unknown>;
+          stopReconnect(): Promise<unknown>;
+          copyDiagnostics(): Promise<unknown>;
+        };
         dialog: {
           chooseFiles(): Promise<unknown>;
           chooseWorkspace(): Promise<unknown>;
@@ -59,7 +64,12 @@ describe("desktop preload bridge", () => {
       "state",
       "toggleMaximize",
     ]);
-    expect(Object.keys(bridge.runtime).sort()).toEqual(["choose", "showLauncher"]);
+    expect(Object.keys(bridge.runtime).sort()).toEqual([
+      "choose",
+      "copyDiagnostics",
+      "showLauncher",
+      "stopReconnect",
+    ]);
     expect(Object.keys(bridge.dialog).sort()).toEqual(["chooseFiles", "chooseWorkspace"]);
     expect(Object.keys(bridge.terminal).sort()).toEqual([
       "close",

@@ -91,6 +91,69 @@ describe("desktop runtime session", () => {
     );
   });
 
+  test("a newer choice wins over one that is still connecting", async () => {
+    const h = harness();
+    let answerSlow: (value: { ok: false; error: string }) => void = () => undefined;
+    h.probe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerSlow = resolve as typeof answerSlow;
+        }) as never,
+    );
+    const slow = h.session.choose({ mode: "remote", serverUrl: "https://slow.example" });
+    await vi.waitFor(() => expect(h.probe).toHaveBeenCalledTimes(1));
+    await expect(h.session.choose({ mode: "lite" })).resolves.toEqual({ ok: true });
+    answerSlow({ ok: false, error: "too late" });
+
+    await expect(slow).resolves.toMatchObject({ ok: false });
+    expect(h.showLauncher).not.toHaveBeenCalled();
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    expect(h.liteStop).not.toHaveBeenCalled();
+  });
+
+  test("cancelling drops only the attempt it names, without showing the launcher again", async () => {
+    const h = harness();
+    const server = { mode: "remote" as const, serverUrl: "https://back.example" };
+    let answer: (value: { ok: true }) => void = () => undefined;
+    h.probe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const opening = h.session.choose(server);
+    await vi.waitFor(() => expect(h.probe).toHaveBeenCalledTimes(1));
+    expect(h.session.cancel({ ...server })).toBe(false);
+    expect(h.session.cancel(server)).toBe(true);
+    answer({ ok: true });
+    await expect(opening).resolves.toMatchObject({ ok: false });
+    expect(h.navigate).not.toHaveBeenCalled();
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.showLauncher).not.toHaveBeenCalled();
+
+    await h.session.choose(server);
+    expect(h.session.cancel(server)).toBe(false);
+  });
+
+  test("quitting while Lite starts stops the runtime instead of leaving it behind", async () => {
+    const h = harness();
+    let finishStart: () => void = () => undefined;
+    h.activate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishStart = () =>
+            resolve({ mode: "lite", origin: "http://127.0.0.1:43117", stop: h.liteStop });
+        }),
+    );
+    const starting = h.session.choose({ mode: "lite" });
+    await vi.waitFor(() => expect(h.activate).toHaveBeenCalledTimes(1));
+    await h.session.stop();
+    finishStart();
+    await starting;
+    expect(h.liteStop).toHaveBeenCalledTimes(1);
+    expect(h.navigate).not.toHaveBeenCalled();
+  });
+
   test("showLauncher and stop release any active Lite runtime idempotently", async () => {
     const h = harness();
     await h.session.choose({ mode: "lite" });

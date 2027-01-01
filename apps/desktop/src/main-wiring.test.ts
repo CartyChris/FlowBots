@@ -20,6 +20,18 @@ describe("desktop main runtime wiring", () => {
     expect(source).not.toMatch(/loadURL\(WEB_URL\)/);
   });
 
+  test("reconnect and diagnostics controls answer only the launcher, and Lite is never waited for", async () => {
+    const source = await readFile(path.join(import.meta.dirname, "main.ts"), "utf8");
+    for (const channel of ["stopReconnect", "copyDiagnostics"]) {
+      expect(source).toMatch(
+        new RegExp(
+          `desktop\\.runtime\\.${channel}", \\(event\\) => \\{\\s+assertTrustedRuntimeSender\\(event\\)`,
+        ),
+      );
+    }
+    expect(source).toContain('lastProfile.mode !== "lite" ? lastProfile : null');
+  });
+
   test("native file and workspace choosers are authorized in main, not path-driven by renderer", async () => {
     const source = await readFile(path.join(import.meta.dirname, "main.ts"), "utf8");
     expect(source).toMatch(/desktop\.dialog\.chooseFiles/);

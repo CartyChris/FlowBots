@@ -1,5 +1,5 @@
 import path from "node:path";
-import { runtimeLauncherHtml } from "./runtime-profile.js";
+import { type RuntimeLauncherState, runtimeLauncherHtml } from "./runtime-profile.js";
 
 export interface RuntimePathContext {
   isPackaged: boolean;
@@ -32,8 +32,8 @@ export function resolveRuntimeResourcePaths(context: RuntimePathContext): Runtim
   };
 }
 
-export function launcherDocumentUrl(error = ""): string {
-  return `data:text/html;charset=utf-8,${encodeURIComponent(runtimeLauncherHtml(error))}`;
+export function launcherDocumentUrl(error = "", state: RuntimeLauncherState = {}): string {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(runtimeLauncherHtml(error, state))}`;
 }
 
 export function trustedRuntimeSender(senderUrl: string | undefined, launcherUrl: string): boolean {

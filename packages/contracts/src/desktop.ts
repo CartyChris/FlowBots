@@ -36,6 +36,8 @@ export interface RakazoDesktop {
   runtime: {
     choose: (profile: DesktopRuntimeProfile) => Promise<unknown>;
     showLauncher: () => Promise<unknown>;
+    stopReconnect: () => Promise<void>;
+    copyDiagnostics: () => Promise<void>;
   };
   dialog: {
     chooseFiles: () => Promise<DesktopChosenPath[]>;

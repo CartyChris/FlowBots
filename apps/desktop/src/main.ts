@@ -1,21 +1,25 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu } from "electron";
 import * as nodePty from "node-pty";
 import { startLocalRuntime } from "./local-runtime.js";
 import { createNodePtyFactory } from "./node-pty-factory.js";
+import { readRecentServers, rememberServer, writeRecentServers } from "./recent-servers.js";
 import {
   launcherDocumentUrl,
   resolveRuntimeResourcePaths,
   trustedRuntimeSender,
   trustedTerminalSender,
 } from "./runtime-bootstrap.js";
+import { runtimeDiagnosticsText } from "./runtime-diagnostics.js";
 import { probeRuntimeOrigin } from "./runtime-health.js";
 import {
   activateRuntimeProfile,
   normalizeRuntimeProfile,
   type RuntimeProfile,
+  type ServerRuntimeProfile,
 } from "./runtime-profile.js";
+import { RuntimeReconnector } from "./runtime-reconnect.js";
 import { DesktopRuntimeSession } from "./runtime-session.js";
 import {
   readRuntimeProfile as readRuntimeSettings,
@@ -33,6 +37,18 @@ const terminalOwners = new Map<string, number>();
 let trustedLauncherUrl = "";
 let trustedTerminalOrigin = "";
 let stoppingForQuit = false;
+let recentServers: ServerRuntimeProfile[] = [];
+let lastProfile: RuntimeProfile | null = null;
+let lastRuntimeError = "";
+let reopening: ServerRuntimeProfile | undefined;
+
+const reconnector = new RuntimeReconnector({
+  probe: (target) => probeRuntimeOrigin(target),
+  reconnect: async (profile) => {
+    reopening = profile;
+    await session?.choose(profile);
+  },
+});
 
 function windowFrom(event: Electron.IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender);
@@ -46,6 +62,29 @@ function developmentIcon() {
 
 function runtimeSettingsPath() {
   return path.join(app.getPath("userData"), "runtime-profile.json");
+}
+
+function recentServersPath() {
+  return path.join(app.getPath("userData"), "recent-servers.json");
+}
+
+async function copyRuntimeDiagnostics() {
+  const profile = lastProfile;
+  const health =
+    profile && profile.mode !== "lite"
+      ? await probeRuntimeOrigin({ mode: profile.mode, origin: profile.serverUrl })
+      : undefined;
+  clipboard.writeText(
+    runtimeDiagnosticsText({
+      appVersion: app.getVersion(),
+      electronVersion: process.versions.electron ?? "unknown",
+      platform: `${process.platform} ${process.arch}`,
+      profile,
+      lastError: lastRuntimeError,
+      ...(health ? { health } : {}),
+      reconnecting: Boolean(reconnector.target),
+    }),
+  );
 }
 
 function runtimePaths() {
@@ -139,35 +178,53 @@ async function createWindow() {
   const paths = runtimePaths();
   const settingsPath = runtimeSettingsPath();
   const nextSession = new DesktopRuntimeSession({
-    activate: (profile) =>
-      activateRuntimeProfile(profile, {
+    activate: (profile) => {
+      lastProfile = profile;
+      return activateRuntimeProfile(profile, {
         startLite: () =>
           startLocalRuntime({
             dataDir: paths.dataDir,
             migrationsDir: paths.migrationsDir,
             webDir: existsSync(paths.webDir) ? paths.webDir : undefined,
           }),
-      }),
+      });
+    },
     probe: (target) => probeRuntimeOrigin(target),
     navigate: async (origin) => {
       const previousTerminalOrigin = trustedTerminalOrigin;
       const previousLauncherUrl = trustedLauncherUrl;
-      trustedTerminalOrigin = new URL(origin).origin;
+      const nextTerminalOrigin = new URL(origin).origin;
+      trustedTerminalOrigin = nextTerminalOrigin;
       try {
         await win.loadURL(origin);
         trustedLauncherUrl = "";
+        lastRuntimeError = "";
       } catch (error) {
-        trustedTerminalOrigin = previousTerminalOrigin;
-        trustedLauncherUrl = previousLauncherUrl;
+        // A newer choice may have moved the window on already; leave its trust as it set it.
+        if (trustedTerminalOrigin === nextTerminalOrigin) {
+          trustedTerminalOrigin = previousTerminalOrigin;
+          trustedLauncherUrl = previousLauncherUrl;
+        }
         throw error;
       }
     },
     persist: async (profile: RuntimeProfile) => {
       await writeRuntimeSettings(settingsPath, profile);
+      recentServers = rememberServer(recentServers, profile);
+      // The list is a convenience, so a full disk must not keep anyone from connecting.
+      await writeRecentServers(recentServersPath(), recentServers).catch(() => undefined);
     },
     showLauncher: async (error) => {
       trustedTerminalOrigin = "";
-      trustedLauncherUrl = launcherDocumentUrl(error);
+      lastRuntimeError = error;
+      // Only a server that failed is waited for. Lite starts on a click and never by itself.
+      const unreachable = error && lastProfile && lastProfile.mode !== "lite" ? lastProfile : null;
+      if (unreachable) reconnector.start(unreachable);
+      else reconnector.stop();
+      trustedLauncherUrl = launcherDocumentUrl(error, {
+        recentServers,
+        ...(unreachable ? { reconnecting: unreachable } : {}),
+      });
       await win.loadURL(trustedLauncherUrl);
     },
   });
@@ -175,6 +232,7 @@ async function createWindow() {
 
   win.on("closed", () => {
     if (mainWindow !== win) return;
+    reconnector.stop();
     terminalManager?.closeAll();
     terminalOwners.clear();
     trustedTerminalOrigin = "";
@@ -184,6 +242,7 @@ async function createWindow() {
     void nextSession.stop();
   });
 
+  recentServers = await readRecentServers(recentServersPath());
   await nextSession.start(await readRuntimeSettings(settingsPath));
 }
 
@@ -299,11 +358,22 @@ app.whenReady().then(async () => {
     assertTrustedRuntimeSender(event);
     const profile = normalizeRuntimeProfile((raw ?? {}) as { mode: string; serverUrl?: string });
     if (!session) throw new Error("FlowBots runtime session is unavailable.");
+    reconnector.stop();
     return session.choose(profile);
   });
   ipcMain.handle("desktop.runtime.showLauncher", async (event) => {
     assertTrustedRuntimeSender(event);
     return session?.showLauncher();
+  });
+  ipcMain.handle("desktop.runtime.stopReconnect", (event) => {
+    assertTrustedRuntimeSender(event);
+    reconnector.stop();
+    // The server may have answered a moment ago, with its page already on the way.
+    if (reopening && session?.cancel(reopening)) event.sender.stop();
+  });
+  ipcMain.handle("desktop.runtime.copyDiagnostics", (event) => {
+    assertTrustedRuntimeSender(event);
+    return copyRuntimeDiagnostics();
   });
   ipcMain.handle("desktop.dialog.chooseFiles", async (event) => {
     assertTrustedTerminalSender(event);
@@ -392,6 +462,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
+  reconnector.stop();
   terminalManager?.closeAll();
   terminalOwners.clear();
   trustedTerminalOrigin = "";
