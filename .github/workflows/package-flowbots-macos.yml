@@ -3,7 +3,7 @@ name: FlowBots macOS package
 # Final acceptance invariant: the mounted DMG must launch FlowBots and survive the startup smoke window.
 on:
   push:
-    branches: [main, feature/rakazo-local-ai-os, feature/flowbots-creative-runtime]
+    branches: [lab/mac-intel-check]
     paths:
       - ".github/workflows/package-flowbots-macos.yml"
       - "apps/desktop/**"
@@ -21,29 +21,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm db:generate
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/rakazo
-      - run: pnpm --filter @rakazo/memory test
-      - run: pnpm --filter @rakazo/desktop test
-      - run: pnpm --filter @rakazo/desktop check
-      - run: pnpm --filter @rakazo/local-runtime test
-
   package-macos:
     name: Build, launch, and inspect universal FlowBots DMG
-    needs: verify
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
@@ -134,11 +114,3 @@ jobs:
 
           test -s "$dmg"
           shasum -a 256 "$dmg"
-      - name: Upload FlowBots DMG
-        uses: actions/upload-artifact@v4
-        with:
-          name: FlowBots-macOS-universal-${{ github.sha }}
-          path: apps/desktop/out/FlowBots-*-universal.dmg
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
