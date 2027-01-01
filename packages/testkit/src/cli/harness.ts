@@ -79,7 +79,7 @@ async function main() {
     await waitForHealth(`http://127.0.0.1:${apiPort}/health`, 15_000);
 
     try {
-      await run("pnpm", ["--filter", "@rakazo/web", "exec", "playwright", "test"], {
+      await run("pnpm", ["--filter", "@rakazo/web", "exec", "playwright", "test", ...(process.env.LAB_ARGS ?? "").split(" ").filter(Boolean)], {
         ...process.env,
         CI: "1",
       });

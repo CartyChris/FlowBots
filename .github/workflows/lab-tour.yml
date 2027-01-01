@@ -1,0 +1,39 @@
+name: lab tour
+on:
+  push:
+    branches: ["lab/**"]
+permissions:
+  contents: read
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rakazo/web exec playwright install --with-deps chromium
+      - name: tour
+        run: pnpm test:e2e
+        env: { LAB_ARGS: "zz-tour.spec.ts", LAB_PREVIEW: "1", LAB_OUT: "/tmp/shots" }
+      - name: pictures
+        if: always()
+        run: |
+          for f in /tmp/shots/*; do echo "@@FILE $(basename $f)"; base64 -w 3000 "$f"; echo "@@END"; done
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rakazo/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+        env: { LAB_ARGS: "--grep-invert=@tour" }
