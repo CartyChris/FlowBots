@@ -145,7 +145,13 @@ export function BotSettings({
   return (
     <div>
       <div className="flex justify-center">
-        <BotAvatar color={color} size={64} state="happy" label={bot.name} />
+        <BotAvatar
+          color={color}
+          size={64}
+          state="happy"
+          label={bot.name}
+          showStatusEffects={false}
+        />
       </div>
       <div className="mt-5">
         <div className="mb-2 text-[14px] text-[#85858A]">Face</div>
@@ -161,7 +167,13 @@ export function BotSettings({
                 color === choice.color ? "border-[#A8A8AD] bg-[#1D1D20]" : "border-[#26262A]"
               }`}
             >
-              <BotAvatar color={choice.color} variant={choice.variant} state="happy" size={36} />
+              <BotAvatar
+                color={choice.color}
+                variant={choice.variant}
+                state="happy"
+                size={36}
+                showStatusEffects={false}
+              />
             </button>
           ))}
         </div>

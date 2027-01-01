@@ -7,7 +7,7 @@ import type {
   GroupChatSummary,
 } from "@rakazo/contracts";
 import { BotAvatar, botAvatarStateForPresence } from "@rakazo/ui-web";
-import { memo, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { readFilesAsText } from "../lib/files";
 import { keepIfSame, usePolling } from "../lib/polling";
@@ -21,6 +21,10 @@ import { GroupRunPresence } from "./GroupRunPresence.js";
 import { VoiceControls } from "./VoiceControls.js";
 import { WindowChrome } from "./WindowChrome";
 
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((module) => ({ default: module.CommandPalette })),
+);
+
 export function GroupChatPage() {
   const { groupChatId } = useParams();
   const navigate = useNavigate();
@@ -30,6 +34,20 @@ export function GroupChatPage() {
   const [draft, setDraft] = useDraft(groupChatId ? `room-${groupChatId}` : undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const scroll = useStickToEnd(room?.id);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (event.key === "Escape") {
+        setSidebarOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [editing, setEditing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -335,6 +353,36 @@ export function GroupChatPage() {
         </div>
       </main>
 
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette
+            items={[
+              ...bots.map((bot) => ({
+                id: `bot-${bot.id}`,
+                label: bot.name,
+                hint: bot.title || bot.preview,
+                group: "Chats" as const,
+                run: () => navigate(`/app/${bot.id}`),
+              })),
+              ...groups.map((group) => ({
+                id: `room-${group.id}`,
+                label: group.name,
+                hint: group.members.map((member) => member.name).join(", "),
+                group: "Rooms" as const,
+                run: () => navigate(`/groups/${group.id}`),
+              })),
+              {
+                id: "manage",
+                label: "Manage this room",
+                group: "Actions" as const,
+                words: "members rename delete",
+                run: () => setEditing(true),
+              },
+            ]}
+            onClose={() => setPaletteOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {editing && room ? (
         <GroupChatEditor
           bots={bots}

@@ -681,9 +681,7 @@ export function ShellPage() {
           </button>
         </div>
         <div className="mx-3.5 mb-2 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[#85858A]">
-            Group chats
-          </span>
+          <span className="text-[12px] font-medium text-[#85858A]">Group chats</span>
           <button
             type="button"
             aria-label="New group chat"
@@ -720,9 +718,7 @@ export function ShellPage() {
             ))}
           </div>
         ) : null}
-        <div className="mx-3.5 mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#85858A]">
-          Direct chats
-        </div>
+        <div className="mx-3.5 mb-1 text-[12px] font-medium text-[#85858A]">Direct chats</div>
         <div className="rk-scroll flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-2.5">
           {filtered.map((bot) => (
             <button
@@ -1263,13 +1259,19 @@ export function ShellPage() {
                 <div className="mb-5 flex items-center justify-between">
                   <button
                     type="button"
+                    aria-label="Back"
                     onClick={() => setPanel("computer")}
-                    className="text-[#9A9AA0]"
+                    className={`text-[22px] ${ICON_BUTTON}`}
                   >
                     ‹
                   </button>
                   <div className="text-[15.5px] font-medium text-[#F1F1F2]">Routine</div>
-                  <button type="button" onClick={() => setPanel(null)} className="text-[#6C6C70]">
+                  <button
+                    type="button"
+                    aria-label="Close routine"
+                    onClick={() => setPanel(null)}
+                    className={ICON_BUTTON}
+                  >
                     ✕
                   </button>
                 </div>
@@ -1549,7 +1551,13 @@ const EMPTY_CHAT_IDEAS = [
 function EmptyChat({ bot, onPick }: { bot: Bot; onPick: (text: string) => void }) {
   return (
     <div className="mx-auto flex max-w-[520px] flex-col items-center px-2 pt-[9vh] text-center">
-      <BotAvatar color={bot.color} size={72} state="happy" label={bot.name} />
+      <BotAvatar
+        color={bot.color}
+        size={72}
+        state="happy"
+        label={bot.name}
+        showStatusEffects={false}
+      />
       <h2 className="mt-5 font-medium text-[#F1F1F2] text-[20px]">
         What should {bot.name} do first?
       </h2>

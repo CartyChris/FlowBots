@@ -313,7 +313,7 @@ export function BotLookStudio({
               </div>
             </EditorSection>
 
-            <div className="sticky bottom-0 mt-6 flex flex-wrap items-center gap-3 border-white/10 border-t bg-[#0D0E10]/95 pt-4 pb-1 backdrop-blur-xl">
+            <div className="sticky bottom-0 mt-6 flex flex-wrap items-center gap-3 border-white/10 border-t bg-[#0D0E10] pt-4 pb-4 max-md:-mx-1">
               <button
                 type="button"
                 onClick={() => {

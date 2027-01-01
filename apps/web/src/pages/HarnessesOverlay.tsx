@@ -147,7 +147,7 @@ export function HarnessesOverlay({ onClose }: { onClose: () => void }) {
           </div>
 
           <section className="mt-7 rounded-[18px] border border-[#2A2A2E] bg-[#111113] p-5">
-            <div className="flex items-start justify-between gap-5">
+            <div className="flex items-start justify-between gap-5 max-sm:flex-col">
               <div>
                 <h3 className="text-[16px] font-medium text-[#ECECEE]">Custom CLI harness</h3>
                 <p className="mt-1 max-w-[680px] text-[12.5px] leading-5 text-[#737379]">
