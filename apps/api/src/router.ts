@@ -537,6 +537,18 @@ export function createRouter(deps: RouterDeps) {
         return groupChatSnapshot(deps, context.actor, existing.id);
       }),
       remove: authed.groupChats.remove.handler(async ({ context, input }) => {
+        // A run that outlives its room loses its group id, and its answer would land in the bot's private chat.
+        const active = await deps.prisma.run.findMany({
+          where: {
+            groupChatId: input.groupChatId,
+            workspaceId: context.actor.workspaceId,
+            userId: context.actor.userId,
+            status: { in: [...ACTIVE_RUN_STATUSES] },
+          },
+          select: { taskId: true },
+        });
+        for (const run of active)
+          await cancelTaskTree(deps.prisma, { ...context.actor, taskId: run.taskId });
         const removed = await deps.prisma.groupChat.deleteMany({
           where: {
             id: input.groupChatId,

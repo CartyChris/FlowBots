@@ -92,12 +92,17 @@ export function GroupChatPage() {
     setSending(true);
     setError(null);
     try {
-      await rpc.groupChats.send({
+      const sent = await rpc.groupChats.send({
         groupChatId: room.id,
         text,
         clientNonce: `group-${room.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       });
       await refresh();
+      const busy = sent.busyBotIds.map((id) => memberById.get(id)?.name ?? "A bot");
+      if (busy.length)
+        setError(
+          `${busy.join(" and ")} ${busy.length > 1 ? "are" : "is"} still on the last message and won't answer this one. Ask again when they finish.`,
+        );
     } catch (cause) {
       restoreDraft(`room-${room.id}`, text);
       setError(cause instanceof Error ? cause.message : "Could not send group message.");
