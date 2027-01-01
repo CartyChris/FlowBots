@@ -162,6 +162,7 @@ export function BotAvatar({
   variant,
   label,
   appearance,
+  effects = true,
 }: {
   color: string;
   size?: number;
@@ -170,6 +171,8 @@ export function BotAvatar({
   variant?: BotAvatarVariant;
   label?: string;
   appearance?: Partial<BotAvatarAppearance>;
+  /** Set false to draw the avatar without its status signs, for lists and forms. */
+  effects?: boolean;
 }) {
   useSyncExternalStore(subscribeAppearanceRegistry, appearanceSnapshot, appearanceSnapshot);
   const registryAppearance = registeredAppearance(label, color);
@@ -197,7 +200,7 @@ export function BotAvatar({
   ].includes(state);
   const expressionClass = busyState ? "rk-bot-busy" : "";
   const accessibleLabel = label ? `${label} — ${state}` : undefined;
-  const showStatusEffects = size >= 30;
+  const showStatusEffects = effects && size >= 30;
   const patternId = `rk-bot-pattern-${useId().replace(/:/g, "")}`;
   const shellFill = resolvedAppearance.pattern === "solid" ? color : `url(#${patternId})`;
 

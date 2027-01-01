@@ -150,7 +150,7 @@ export function BotSettings({
           size={64}
           state="happy"
           label={bot.name}
-          showStatusEffects={false}
+          effects={false}
         />
       </div>
       <div className="mt-5">
@@ -172,7 +172,7 @@ export function BotSettings({
                 variant={choice.variant}
                 state="happy"
                 size={36}
-                showStatusEffects={false}
+                effects={false}
               />
             </button>
           ))}

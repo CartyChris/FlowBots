@@ -1556,7 +1556,7 @@ function EmptyChat({ bot, onPick }: { bot: Bot; onPick: (text: string) => void }
         size={72}
         state="happy"
         label={bot.name}
-        showStatusEffects={false}
+        effects={false}
       />
       <h2 className="mt-5 font-medium text-[#F1F1F2] text-[20px]">
         What should {bot.name} do first?
