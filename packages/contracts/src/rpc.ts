@@ -4,6 +4,8 @@ import { ActionApprovalSchema, ActionPolicySchema } from "./approvals.js";
 import {
   ArtifactSchema,
   BotSchema,
+  BotSocialPresenceSchema,
+  BuzzItemSchema,
   CapabilityInstallSchema,
   ComputerStatusSchema,
   ConnectionCatalogItemSchema,
@@ -11,12 +13,15 @@ import {
   CreateBotInput,
   CreateRoutineInput,
   DeploymentSettingsSchema,
+  DetectedKeySchema,
   ExportManifestSchema,
   GroupChatSnapshotSchema,
   GroupChatSummarySchema,
+  LoungeSessionSchema,
   MemoryDocumentSchema,
   MeSchema,
   ModelCredentialSchema,
+  PersonaPresetSchema,
   RoutineSchema,
   ThreadMessagePageSchema,
   ThreadSnapshotSchema,
@@ -331,6 +336,39 @@ export const appContract = {
   },
   export: {
     bot: oc.input(botId).output(ExportManifestSchema),
+  },
+  personas: {
+    list: oc.output(z.array(PersonaPresetSchema)),
+  },
+  social: {
+    presence: oc.output(z.array(BotSocialPresenceSchema)),
+    buzz: oc
+      .input(z.object({ limit: z.number().int().min(1).max(100).default(40) }))
+      .output(z.array(BuzzItemSchema)),
+    nudge: oc.input(botId).output(z.object({ ok: z.literal(true), text: z.string() })),
+  },
+  lounge: {
+    topics: oc.output(z.array(z.object({ id: z.string(), label: z.string(), prompt: z.string() }))),
+    start: oc
+      .input(
+        z.object({
+          topicId: z.string().min(1).max(80),
+          botIds: z.array(Id).min(2).max(4),
+          rounds: z.number().int().min(1).max(2).default(1),
+        }),
+      )
+      .output(LoungeSessionSchema),
+    list: oc
+      .input(z.object({ limit: z.number().int().min(1).max(50).default(10) }))
+      .output(z.array(LoungeSessionSchema)),
+  },
+  sync: {
+    scan: oc.output(z.object({ envKeys: z.array(DetectedKeySchema) })),
+    importEnv: oc
+      .input(z.object({ envVars: z.array(z.string().min(1).max(80)).min(1).max(24) }))
+      .output(
+        z.object({ imported: z.array(z.object({ provider: z.string(), label: z.string() })) }),
+      ),
   },
   notifications: {
     registerPush: oc

@@ -59,6 +59,15 @@ it("starts a bot once when two messages arrive together, and leaves a separated 
     expect(results.flatMap((result) => result.busyBotIds)).toEqual(["send-a"]);
     expect(await prisma.run.count()).toBe(1);
     expect(queued).toHaveLength(1);
+
+    // Deleting the room ends its work, so no answer can land in the bot's private chat later.
+    await invoke(
+      router.groupChats.remove as never,
+      { groupChatId: "send-room" } as never,
+      { context: { actor: { ...scope } as Actor } } as never,
+    );
+    expect(await prisma.groupChat.count()).toBe(0);
+    expect((await prisma.run.findMany()).map((run) => run.status)).toEqual(["cancelled"]);
   } finally {
     await database.close();
   }

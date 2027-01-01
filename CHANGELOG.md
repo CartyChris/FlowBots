@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Unread marks, message times, copy, and paste or drop files into the message box.
 - Starter bots (Planner, Researcher, Developer, Writer) and example first tasks.
 - Delete a group chat from its editor, and pause or resume a routine.
+- Personalities are back: eight voices with humor, spice, energy and verbosity sliders, a swearing switch and a custom voice, next to roles and Steering Studio. Bots without one behave as before.
+- Tone for one message: pick it in the "+" menu or start a message with `/brief`, `/funny`, `/serious` and so on.
+- Buzz, a feed of what your bots are up to; a Nudge button in each chat; and the Lounge, where two to four bots talk about a topic on your default model, without tools.
+- Keys already set on this computer can be added with one press during setup or in Models. Only the owner of a local FlowBots sees them, and only their names reach the browser.
 
 ### Changed
 

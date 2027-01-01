@@ -200,6 +200,20 @@ export function normalizePersona(input: unknown): PersonaConfig {
   };
 }
 
+/** A bot that never picked a personality has none: it is not quietly given the default one. */
+export function personaOrNull(input: unknown): PersonaConfig | null {
+  return input && typeof input === "object" ? normalizePersona(input) : null;
+}
+
+/** How a bot shows up in Buzz and the Lounge; a bot without a personality stays neutral. */
+export function personaFace(
+  persona: PersonaConfig | null,
+): Pick<PersonaDefinition, "id" | "emoji" | "presenceTag"> {
+  return persona
+    ? personaDefinition(persona.id)
+    : { id: "none", emoji: "🤖", presenceTag: "ready to help" };
+}
+
 function band(value: number, labels: [string, string, string]): string {
   if (value <= 33) return labels[0];
   if (value >= 67) return labels[2];

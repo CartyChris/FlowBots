@@ -6,6 +6,12 @@ import { ErrorBoundary } from "./pages/ErrorBoundary";
 import { ShellPage } from "./pages/Shell";
 import { WelcomePage } from "./pages/Welcome";
 
+const BuzzPage = lazy(() =>
+  import("./pages/Buzz").then((module) => ({ default: module.BuzzPage })),
+);
+const LoungePage = lazy(() =>
+  import("./pages/Lounge").then((module) => ({ default: module.LoungePage })),
+);
 const GroupChatPage = lazy(() =>
   import("./pages/GroupChat").then((module) => ({ default: module.GroupChatPage })),
 );
@@ -39,6 +45,11 @@ export function App() {
           <Route
             path="/groups/:groupChatId"
             element={user ? <GroupChatPage /> : <Navigate to="/sign-in" replace />}
+          />
+          <Route path="/buzz" element={user ? <BuzzPage /> : <Navigate to="/sign-in" replace />} />
+          <Route
+            path="/lounge"
+            element={user ? <LoungePage /> : <Navigate to="/sign-in" replace />}
           />
           <Route path="/app" element={user ? <ShellPage /> : <Navigate to="/sign-in" replace />} />
           <Route

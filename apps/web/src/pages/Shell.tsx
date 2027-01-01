@@ -2,6 +2,7 @@ import type {
   Bot,
   ComputerStatus,
   GroupChatSummary,
+  PersonaConfigInput,
   ProductEvent,
   Routine,
   ThreadMessage,
@@ -13,6 +14,7 @@ import {
   defaultCronPreset,
   formatCron,
   presetFromCron,
+  stripSteeringPrefix,
 } from "@rakazo/core";
 import {
   BotAvatar,
@@ -393,17 +395,35 @@ export function ShellPage() {
     navigate(`/groups/${room.id}`);
   }
 
-  async function createBot(input: { name: string; title: string; description: string }) {
+  async function createBot(input: {
+    name: string;
+    title: string;
+    description: string;
+    persona: PersonaConfigInput | null;
+  }) {
     const bot = await rpc.bots.create({
       name: input.name.trim(),
       title: input.title,
       description: input.description,
       instructions: input.description,
+      persona: input.persona,
       notifyOnFinish: true,
     });
     await refreshBots();
     navigate(`/app/${bot.id}`);
     setPanel(null);
+  }
+
+  async function nudge() {
+    if (!active) return;
+    const { id } = active;
+    try {
+      await rpc.social.nudge({ botId: id });
+      await refreshThread(id);
+      scroll.toEnd();
+    } catch {
+      setSendError("Could not nudge the bot. Try again.");
+    }
   }
 
   async function bootComputer({
@@ -576,6 +596,8 @@ export function ShellPage() {
         ["steering", "Steering Studio", "", "personality flow", () => openBotTool("steering")],
         ["look", "Look Studio", "", "avatar colour color", () => openBotTool("look")],
         ["approvals", "Action approvals", "", "permissions policy", () => openBotTool("approvals")],
+        ["buzz", "Buzz", "", "feed social nudge", () => navigate("/buzz")],
+        ["lounge", "Lounge", "", "social banter topic", () => navigate("/lounge")],
         ["models", "Models", "", "provider api key backup", () => setModelsOpen(true)],
         ["plugins", "Plugins", "", "connections apps github", () => setPluginsOpen(true)],
         ["mcp", "MCP servers", "", "tools", () => setMcpOpen(true)],
@@ -779,6 +801,23 @@ export function ShellPage() {
             <p className="px-2.5 py-3 text-[13.5px] text-[#8A8A90]">No chat matches “{query}”.</p>
           ) : null}
         </div>
+        <div className="mx-3 mt-1 mb-1 grid grid-cols-2 gap-1.5">
+          {(
+            [
+              ["Buzz", "/buzz"],
+              ["Lounge", "/lounge"],
+            ] as const
+          ).map(([label, path]) => (
+            <button
+              key={path}
+              type="button"
+              onClick={() => navigate(path)}
+              className="rounded-[11px] border border-[#202023] bg-[#141416] py-2 text-[13px] text-[#C9C9CE] hover:bg-[#1A1A1D]"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={() => setPluginsOpen(true)}
@@ -901,7 +940,7 @@ export function ShellPage() {
           <button
             type="button"
             onClick={() => setPanel("settings")}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+            className="flex min-w-0 max-w-[45%] items-center gap-3 text-left"
           >
             {active ? (
               <BotAvatar
@@ -921,6 +960,19 @@ export function ShellPage() {
               </span>
             </span>
           </button>
+          {active ? (
+            <button
+              type="button"
+              title={`${active.name} posts a quick hello here and in Buzz`}
+              aria-label="Nudge"
+              onClick={() => void nudge()}
+              className={ICON_BUTTON}
+            >
+              <span aria-hidden="true">👋</span>
+            </button>
+          ) : null}
+          {/* Keeps the name and Nudge on the left: the studio toolbar floats over the right side. */}
+          <span className="flex-1" />
           <button
             type="button"
             title="Agent computer"
@@ -1050,6 +1102,9 @@ export function ShellPage() {
                   onConnections={() => setPluginsOpen(true)}
                   onMcp={() => setMcpOpen(true)}
                   onHarnesses={() => setHarnessesOpen(true)}
+                  onTone={(tone) =>
+                    setDraft((current) => `/${tone} ${stripSteeringPrefix(current)}`)
+                  }
                   onTeammate={() =>
                     setDraft((current) =>
                       [current.trim(), "Ask a teammate bot to "].filter(Boolean).join("\n\n"),

@@ -92,12 +92,17 @@ export function GroupChatPage() {
     setSending(true);
     setError(null);
     try {
-      await rpc.groupChats.send({
+      const sent = await rpc.groupChats.send({
         groupChatId: room.id,
         text,
         clientNonce: `group-${room.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       });
       await refresh();
+      const busy = sent.busyBotIds.map((id) => memberById.get(id)?.name ?? "A bot");
+      if (busy.length)
+        setError(
+          `${busy.join(" and ")} ${busy.length > 1 ? "are" : "is"} still on the last message and won't answer this one. Ask again when they finish.`,
+        );
     } catch (cause) {
       restoreDraft(`room-${room.id}`, text);
       setError(cause instanceof Error ? cause.message : "Could not send group message.");
@@ -372,6 +377,20 @@ export function GroupChatPage() {
                 run: () => navigate(`/groups/${group.id}`),
               })),
               {
+                id: "buzz",
+                label: "Buzz",
+                group: "Actions" as const,
+                words: "feed social nudge",
+                run: () => navigate("/buzz"),
+              },
+              {
+                id: "lounge",
+                label: "Lounge",
+                group: "Actions" as const,
+                words: "social banter topic",
+                run: () => navigate("/lounge"),
+              },
+              {
                 id: "manage",
                 label: "Manage this room",
                 group: "Actions" as const,
@@ -476,7 +495,7 @@ function GroupBlock({
       </a>
     );
   }
-  if (block.kind === "progress" || block.kind === "meta")
+  if (block.kind === "progress" || block.kind === "meta" || block.kind === "nudge")
     return <div className="text-[12px] opacity-65">{block.text}</div>;
   if (block.kind === "ask") return <div>{block.text}</div>;
   if (block.kind === "card") {

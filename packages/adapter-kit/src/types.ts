@@ -238,6 +238,8 @@ export interface AgentRunRequest {
   instructions: string;
   history: Array<{ role: "user" | "assistant" | "system"; content: string }>;
   tools: ConnectorTool[];
+  /** Plain conversation: an empty tool list then means none, not the built-in set. */
+  noTools?: boolean;
   model: {
     provider: string;
     id: string;

@@ -29,6 +29,7 @@ export * from "./hermes.js";
 export * from "./home.js";
 export * from "./host-aware-sandbox.js";
 export * from "./job-reconciler.js";
+export * from "./lounge.js";
 export * from "./mcp-client.js";
 export * from "./mcp-connector.js";
 export * from "./mcp-emulator.js";
