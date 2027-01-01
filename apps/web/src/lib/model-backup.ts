@@ -1,5 +1,6 @@
 import type { CapabilityInstall } from "@rakazo/contracts";
 import {
+  isLocalModelProvider,
   MODEL_BACKUP_SOURCE,
   type ModelBackupSettings,
   parseModelBackupSettings,
@@ -32,4 +33,14 @@ export async function saveModelBackup(settings: ModelBackupSettings) {
   await Promise.all(
     older.map((install) => rpc.capabilities.remove({ id: install.id }).catch(() => undefined)),
   );
+}
+
+/** Accepts the offer shown after a failure, which already names the provider and what it means. */
+export async function allowModelBackup() {
+  const credentials = await rpc.models.credentials();
+  const primary = credentials.find((row) => row.isDefault);
+  await saveModelBackup({
+    enabled: true,
+    localToCloud: isLocalModelProvider(primary?.provider ?? ""),
+  });
 }

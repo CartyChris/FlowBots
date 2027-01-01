@@ -92,7 +92,7 @@ Product defaults are Pi + Docker + Graphile. `pnpm test` pins the emulators (`AG
 
 ### Backup models
 
-Connect more than one provider in **Models** and a bot can finish its task when its own model cannot answer. FlowBots retries a busy model twice, then asks the next connected provider, and writes "Answered by ..." under the reply. It never switches after a model has started to answer or call a tool, so no action runs twice, and it does not switch when a model declines a request. Each provider bills you as usual. A bot on a local model (Ollama) stays local unless you tick the box that allows a hosted backup. Turn the feature off with **Use backup models**.
+Connect more than one provider in **Models**, tick **Use backup models**, and a bot can finish its task when its own model cannot answer. This is off until you turn it on, because it spends the other provider's credit; a failed answer also offers it. A model on this computer (Ollama) is free, so it steps in without being asked. FlowBots retries a busy model twice, then asks the next one, and writes "Answered by ..." under the reply. It never switches after a model has started to answer or call a tool, so no action runs twice, and it does not switch when a model declines a request. A bot on a local model (Ollama) stays local unless you tick the box that allows a hosted backup.
 
 ### Computer and app modes
 

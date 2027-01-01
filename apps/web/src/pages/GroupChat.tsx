@@ -31,7 +31,7 @@ export function GroupChatPage() {
   const [room, setRoom] = useState<GroupChatSnapshot | null>(null);
   const [groups, setGroups] = useState<GroupChatSummary[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
-  const [draft, setDraft] = useDraft(groupChatId ? `room-${groupChatId}` : undefined);
+  const [draft, setDraft, restoreDraft] = useDraft(groupChatId ? `room-${groupChatId}` : undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const scroll = useStickToEnd(room?.id);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -99,7 +99,7 @@ export function GroupChatPage() {
       });
       await refresh();
     } catch (cause) {
-      setDraft(text);
+      restoreDraft(`room-${room.id}`, text);
       setError(cause instanceof Error ? cause.message : "Could not send group message.");
     } finally {
       setSending(false);

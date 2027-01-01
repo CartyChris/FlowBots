@@ -1,8 +1,9 @@
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { ThreadMessage } from "@rakazo/contracts";
-import { isModelFailureText } from "@rakazo/core";
+import { isModelFailureText, offersModelBackup } from "@rakazo/core";
 import { memo, useState } from "react";
 import { copyText } from "../lib/clipboard";
+import { allowModelBackup } from "../lib/model-backup";
 import { clockTime, daySeparator } from "../lib/time";
 import { MessageReactions } from "./MessageReactions";
 
@@ -332,7 +333,8 @@ const MessageView = memo(function MessageView({
         return null;
       })}
       {failed && last ? (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {onRetry && offersModelBackup(text) ? <AllowBackup onAllowed={onRetry} /> : null}
           {onRetry ? (
             <button
               type="button"
@@ -363,3 +365,22 @@ const MessageView = memo(function MessageView({
     </>
   );
 });
+
+function AllowBackup({ onAllowed }: { onAllowed: () => void }) {
+  const [state, setState] = useState<"ready" | "saving" | "failed">("ready");
+  return (
+    <button
+      type="button"
+      disabled={state === "saving"}
+      onClick={() => {
+        setState("saving");
+        void allowModelBackup()
+          .then(onAllowed)
+          .catch(() => setState("failed"));
+      }}
+      className="rounded-[11px] bg-[#BDF268] px-4 py-2 font-medium text-[#17171A] text-[14px] disabled:opacity-60"
+    >
+      {state === "failed" ? "Could not turn on. Try again" : "Turn on backups and try again"}
+    </button>
+  );
+}

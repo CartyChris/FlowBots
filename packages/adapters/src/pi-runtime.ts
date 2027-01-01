@@ -74,7 +74,10 @@ export class PiAgentRuntime implements AgentRuntime {
               request.model.key ?? `${requestedProvider}/${modelId}`,
               requestedProvider,
               modelId,
-              () => Promise.resolve(request.model),
+              async () => {
+                if (request.model.unavailable) throw new Error(request.model.unavailable);
+                return request.model;
+              },
             ),
             ...(request.model.fallbacks ?? []).map((fallback) =>
               modelRouteSource(fallback.key, fallback.provider, fallback.id, fallback.resolve),
@@ -196,6 +199,7 @@ export class PiAgentRuntime implements AgentRuntime {
               model: failure.label,
               detail: sanitizeError(error),
               tried: router.tried,
+              offer: request.model.offer,
             })}`,
           });
           queue.push({ type: "done", text: sanitizeError(error), finishReason: "error" });

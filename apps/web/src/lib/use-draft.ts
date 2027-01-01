@@ -37,5 +37,12 @@ export function useDraft(chatId: string | undefined) {
       text: typeof next === "function" ? next(previous.text) : next,
     }));
   }, []);
-  return [current.text, setText] as const;
+  /** Puts back a message that could not be sent, in the chat it came from, never over newer text. */
+  const restore = useCallback((chat: string, text: string) => {
+    if (!loadDraft(chat)) saveDraft(chat, text);
+    setState((previous) =>
+      previous.id === chat && !previous.text ? { id: chat, text } : previous,
+    );
+  }, []);
+  return [current.text, setText, restore] as const;
 }

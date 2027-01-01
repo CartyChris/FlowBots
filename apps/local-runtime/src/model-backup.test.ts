@@ -21,6 +21,8 @@ import { createTestDatabase } from "./test-db.js";
 const scope = { workspaceId: "backup-ws", userId: "backup-user" };
 const KEYS = { openrouter: "sk-test-openrouter-primary", venice: "venice-test-backup-key" };
 
+const ON: ModelBackupSettings = { ...DEFAULT_MODEL_BACKUP, enabled: true };
+
 type Call = { host: string; authorization: string | null; messages: number; tools: string[] };
 
 /** Only the providers' HTTP endpoints are stood in for; the runtime, SDK, executor and database are real. */
@@ -65,7 +67,11 @@ function sse(...deltas: Array<Record<string, unknown>>) {
   );
 }
 
-async function runWith(primary: "openrouter" | "ollama", settings?: ModelBackupSettings) {
+async function runWith(
+  primary: "openrouter" | "ollama",
+  settings?: ModelBackupSettings,
+  setup: { brokenSignIn?: boolean; localModel?: boolean } = {},
+) {
   const database = await createTestDatabase();
   const { prisma } = database;
   const dataDir = await mkdtemp(path.join(tmpdir(), "flowbots-model-backup-"));
@@ -86,13 +92,16 @@ async function runWith(primary: "openrouter" | "ollama", settings?: ModelBackupS
       },
     });
     for (const provider of ["openrouter", "venice"] as const) {
+      const broken = setup.brokenSignIn && provider === primary;
       const stored = await secretStore.put(KEYS[provider], {
         ...scope,
         operationId: "t",
         traceId: "t",
         signal: new AbortController().signal,
       });
-      await prisma.secret.create({ data: { ...scope, ...stored, kind: "model" } });
+      await prisma.secret.create({
+        data: { ...scope, ...stored, ...(broken && { ciphertext: "unreadable" }), kind: "model" },
+      });
       await prisma.userModelCredential.create({
         data: {
           ...scope,
@@ -105,13 +114,13 @@ async function runWith(primary: "openrouter" | "ollama", settings?: ModelBackupS
         },
       });
     }
-    if (primary === "ollama") {
+    if (primary === "ollama" || setup.localModel) {
       await prisma.userModelCredential.create({
         data: {
           ...scope,
           provider: "ollama",
           label: "Ollama",
-          isDefault: true,
+          isDefault: primary === "ollama",
           defaultModel: "qwen3:8b",
         },
       });
@@ -205,7 +214,7 @@ it("finishes a task on a backup model when the first one runs out of credit half
     }
     return sse({ role: "assistant", content: `The notes are saved. ${KEYS.venice}` });
   });
-  const { run, blocks, effects, events } = await runWith("openrouter");
+  const { run, blocks, effects, events } = await runWith("openrouter", ON);
 
   expect(calls.map((call) => call.host)).toEqual([
     "openrouter.ai",
@@ -240,16 +249,36 @@ it("keeps a local conversation on this computer unless the person allows a hoste
   expect(new Set(calls.map((call) => call.host))).toEqual(new Set(["127.0.0.1:11434"]));
   expect(local.blocks[0]!.text).toMatch(/^I hit a problem: ollama\/qwen3:8b is not available/);
 
-  const allowed = await runWith("ollama", { ...DEFAULT_MODEL_BACKUP, localToCloud: true });
+  const allowed = await runWith("ollama", { ...ON, localToCloud: true });
   expect(allowed.blocks[0]!.text).toBe("Hosted answer");
 });
 
-it("does not use other models when backups are switched off", async () => {
+it("offers, but never uses, another provider until the person turns backups on", async () => {
   const calls = fakeProviders(() => fail(401, "Invalid API key"));
-  const { run, blocks } = await runWith("openrouter", { enabled: false, localToCloud: false });
+  const { run, blocks } = await runWith("openrouter");
   expect(new Set(calls.map((call) => call.host))).toEqual(new Set(["openrouter.ai"]));
   expect(run.modelProvider).toBe("openrouter");
   expect(blocks).toHaveLength(1);
   expect(blocks[0]!.text).toContain("did not accept its key");
   expect(blocks[0]!.text).toContain("Open Models and connect that provider again.");
+  expect(blocks[0]!.text).toContain("You also connected venice. Turn on backup models");
+});
+
+it("uses a free model on this computer without asking", async () => {
+  const calls = fakeProviders((call) =>
+    call.host === "openrouter.ai"
+      ? fail(402, "Insufficient credits")
+      : sse({ role: "assistant", content: "Local answer" }),
+  );
+  const { blocks } = await runWith("openrouter", undefined, { localModel: true });
+  expect(calls.map((call) => call.host)).toEqual(["openrouter.ai", "127.0.0.1:11434"]);
+  expect(blocks[0]!.text).toBe("Local answer");
+});
+
+it("moves on when the first model's credential cannot be prepared", async () => {
+  const calls = fakeProviders(() => sse({ role: "assistant", content: "Still answered" }));
+  const { run, blocks } = await runWith("openrouter", ON, { brokenSignIn: true });
+  expect(new Set(calls.map((call) => call.host))).toEqual(new Set(["api.venice.ai"]));
+  expect(run).toMatchObject({ status: "completed", modelProvider: "venice" });
+  expect(blocks[0]!.text).toBe("Still answered");
 });

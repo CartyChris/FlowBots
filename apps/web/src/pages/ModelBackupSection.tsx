@@ -36,7 +36,7 @@ export function ModelBackupSection({
   const backups = backupModelsFor(
     { id: primary?.id, provider: currentProvider ?? "" },
     credentials.map((row) => ({ ...row, defaultModel: "set" })),
-    { ...settings, enabled: true },
+    settings,
   );
 
   async function change(next: ModelBackupSettings) {
@@ -55,8 +55,10 @@ export function ModelBackupSection({
     <div className="mt-7 rounded-[18px] border border-[#242428] bg-[#101012] p-5">
       <h3 className="font-medium text-[#F1F1F2] text-lg">Backup models</h3>
       <p className="mt-1 text-[#9A9AA0] text-[13px] leading-5">
-        When the default model is busy, out of credit or not accepting its key, the bot carries on
-        with another model you connected. The chat says which one answered.
+        When the default model is busy, out of credit or not accepting its key, a bot can finish
+        with another provider you connected. That uses the other provider's credit, so it is off
+        until you turn it on. Another model on this computer is free and steps in by itself. The
+        chat says which one answered.
       </p>
       <label className="mt-4 flex cursor-pointer items-center gap-3 text-[#ECECEE] text-[14px]">
         <input
@@ -86,7 +88,7 @@ export function ModelBackupSection({
           </span>
         </label>
       ) : null}
-      {settings.enabled ? (
+      {settings.enabled || backups.length ? (
         <p className="mt-3 text-[#9A9AA0] text-[13px]">
           {backups.length
             ? `Next in line: ${backups.map((row) => row.label).join(", then ")}.`

@@ -23,6 +23,7 @@ import {
   createStreamingRedactor,
   evaluateActionPolicy,
   flowAwarenessInstruction,
+  isLocalModelProvider,
   isTerminal,
   MODEL_BACKUP_SOURCE,
   nextCronDate,
@@ -411,20 +412,33 @@ export function createRunExecutor(deps: ExecutorDeps) {
           where: { id: runId, status: "running", leaseOwner: workerId, leaseFence: fence },
           data: { modelProvider: selectedModelProvider, modelId: selectedModelId },
         });
-        const resolved = await resolveModelKey(
-          deps,
-          run.userId,
-          run.workspaceId,
-          credential ?? null,
-        );
-        const runSecrets = [...deps.secrets, ...resolved.redact];
+        const primaryModel = { id: credential?.id, provider: selectedModelProvider };
         const backups = credential
           ? backupModelsFor(
-              { id: credential.id, provider: selectedModelProvider },
+              primaryModel,
               credentials,
               await loadModelBackupSettings(deps.prisma, run.workspaceId, run.userId),
             )
           : [];
+        const notAllowed = credential
+          ? backupModelsFor(primaryModel, credentials, {
+              enabled: true,
+              localToCloud: true,
+            }).filter((row) => !backups.some((backup) => backup.id === row.id))
+          : [];
+        let modelUnavailable: string | undefined;
+        const resolved: Awaited<ReturnType<typeof resolveModelKey>> = await resolveModelKey(
+          deps,
+          run.userId,
+          run.workspaceId,
+          credential ?? null,
+        ).catch((error: unknown) => {
+          // An expired sign-in is one more way for a model to fail, so a backup may take over.
+          if (!backups.length) throw error;
+          modelUnavailable = error instanceof Error ? error.message : String(error);
+          return { redact: [] };
+        });
+        const runSecrets = [...deps.secrets, ...resolved.redact];
         const actionScope = { workspaceId: run.workspaceId, userId: run.userId };
         const initialPolicy = await getActionPolicy(deps.prisma, actionScope, bot.id);
         const computer = await ensureComputer(deps, bot.id, context);
@@ -960,6 +974,13 @@ export function createRunExecutor(deps: ExecutorDeps) {
                 provider: selectedModelProvider,
                 id: selectedModelId,
                 key: credential ? `${credential.id}:${selectedModelId}` : undefined,
+                unavailable: modelUnavailable,
+                offer: notAllowed.length
+                  ? {
+                      providers: notAllowed.map((row) => row.label),
+                      leavesComputer: isLocalModelProvider(selectedModelProvider),
+                    }
+                  : undefined,
                 fallbacks: backups.map((backup) => ({
                   key: `${backup.id}:${backup.defaultModel}`,
                   provider: backup.provider,

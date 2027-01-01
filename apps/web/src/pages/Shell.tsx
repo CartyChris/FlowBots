@@ -153,7 +153,7 @@ export function ShellPage() {
   const activeBotIdRef = useRef<string | undefined>(active?.id);
   activeBotIdRef.current = active?.id;
   const activeRoutines = routinesBotId === active?.id ? routines : [];
-  const [draft, setDraft] = useDraft(active?.id);
+  const [draft, setDraft, restoreDraft] = useDraft(active?.id);
   // A chat never shows another bot's messages while its own are still loading.
   const thread = snapshot && snapshot.botId === active?.id ? snapshot : null;
   const latestBotReply = latestThreadBotReply(thread?.messages ?? []);
@@ -371,8 +371,9 @@ export function ShellPage() {
   async function send() {
     const text = draft;
     if (!active || !text.trim() || pending) return;
+    const chat = active.id;
     setDraft("");
-    if (!(await sendText(text))) setDraft((current) => current || text);
+    if (!(await sendText(text))) restoreDraft(chat, text);
   }
 
   const lastRequest = useMemo(() => {

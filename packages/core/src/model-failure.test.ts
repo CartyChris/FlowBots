@@ -4,6 +4,7 @@ import {
   classifyModelFailure,
   describeModelFailure,
   isModelFailureText,
+  offersModelBackup,
   parseModelBackupSettings,
 } from "./model-failure.js";
 
@@ -63,14 +64,21 @@ describe("backupModelsFor", () => {
     ).toHaveLength(1);
   });
 
-  it("can be switched off, and reads unknown stored settings safely", () => {
+  it("spends nothing with another provider until the person turns it on", () => {
+    const off = { enabled: false, localToCloud: false };
+    const primary = { id: "1", provider: "openrouter" };
     const rows = [row("1", "openrouter"), row("2", "venice")];
-    expect(
-      backupModelsFor({ id: "1", provider: "openrouter" }, rows, { ...on, enabled: false }),
-    ).toEqual([]);
-    expect(parseModelBackupSettings(null)).toEqual(on);
-    expect(parseModelBackupSettings({ enabled: "no", localToCloud: "yes" })).toEqual(on);
-    expect(parseModelBackupSettings({ enabled: false })).toEqual({ ...on, enabled: false });
+    expect(backupModelsFor(primary, rows, off)).toEqual([]);
+    // A model on this computer is free, but Ollama's own paid service is not.
+    expect(backupModelsFor(primary, [...rows, row("3", "ollama", "qwen3:8b")], off)).toHaveLength(
+      1,
+    );
+    expect(backupModelsFor(primary, [...rows, row("3", "ollama", "big:120b-cloud")], off)).toEqual(
+      [],
+    );
+    expect(parseModelBackupSettings(null)).toEqual(off);
+    expect(parseModelBackupSettings({ enabled: "yes", localToCloud: "yes" })).toEqual(off);
+    expect(parseModelBackupSettings({ enabled: true })).toEqual(on);
   });
 });
 
@@ -86,4 +94,22 @@ it("writes a failure a person can act on, and keeps it recognisable", () => {
   );
   expect(isModelFailureText(text)).toBe(true);
   expect(isModelFailureText("All done.")).toBe(false);
+});
+
+it("offers a paid backup in words, except when the model declined the request", () => {
+  const failure = {
+    kind: "limit" as const,
+    model: "openrouter/some-model",
+    detail: "402",
+    offer: { providers: ["Venice"], leavesComputer: false },
+  };
+  const text = describeModelFailure(failure);
+  expect(text).toContain("You also connected Venice.");
+  expect(text).toContain("It uses that provider's credit.");
+  expect(offersModelBackup(text)).toBe(true);
+  expect(offersModelBackup(describeModelFailure({ ...failure, kind: "refused" }))).toBe(false);
+  expect(offersModelBackup(describeModelFailure({ ...failure, offer: undefined }))).toBe(false);
+  expect(
+    describeModelFailure({ ...failure, offer: { ...failure.offer, leavesComputer: true } }),
+  ).toContain("the chat leaves this computer");
 });

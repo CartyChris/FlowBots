@@ -245,6 +245,10 @@ export interface AgentRunRequest {
     key?: string;
     /** Tried in order when this model fails before producing anything. */
     fallbacks?: AgentModelFallback[];
+    /** Connected providers the person has not allowed as a backup, offered when this model fails. */
+    offer?: { providers: string[]; leavesComputer: boolean };
+    /** Why the credential could not be prepared. The run then starts on the first fallback. */
+    unavailable?: string;
     apiKey?: string;
     /** In-process OAuth credential from the encrypted store for this run. */
     oauth?: {

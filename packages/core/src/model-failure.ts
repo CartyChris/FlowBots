@@ -75,6 +75,9 @@ const NEXT_STEP: Record<ModelFailureKind, string> = {
 
 const MAX_DETAIL = 400;
 
+/** Starts the sentence that offers a paid backup, so clients can put a button next to it. */
+const BACKUP_OFFER = "Turn on backup models to let a bot finish there.";
+
 /**
  * The message a person reads when no model could answer.
  * It always starts with "I hit a problem:" so clients can offer a retry next to it.
@@ -86,6 +89,8 @@ export function describeModelFailure(input: {
   model: string;
   detail: string;
   tried?: readonly string[];
+  /** Connected providers that could have answered, had the person allowed it. */
+  offer?: { providers: readonly string[]; leavesComputer: boolean };
 }): string {
   const tried = (input.tried ?? []).filter((name) => name !== input.model);
   const detail = input.detail.replace(/\s+/g, " ").trim();
@@ -96,6 +101,9 @@ export function describeModelFailure(input: {
     input.kind === "busy" && input.model.startsWith("ollama/")
       ? "Check that Ollama is running on this computer, or pick another model in Models."
       : NEXT_STEP[input.kind],
+    input.offer?.providers.length && input.kind !== "refused"
+      ? `You also connected ${input.offer.providers.join(" and ")}. ${BACKUP_OFFER} It uses that provider's credit${input.offer.leavesComputer ? ", and the chat leaves this computer" : ""}.`
+      : "",
     clipped ? `\n\n> ${clipped}` : "",
   ]
     .filter(Boolean)
@@ -107,17 +115,24 @@ export function isModelFailureText(text: string): boolean {
   return text.includes(MODEL_FAILURE_PREFIX);
 }
 
+export function offersModelBackup(text: string): boolean {
+  return isModelFailureText(text) && text.includes(BACKUP_OFFER);
+}
+
 /** Where a person's backup-model choice is stored (an ordinary workspace plugin record). */
 export const MODEL_BACKUP_SOURCE = "flowbots://model-backup";
 
 export interface ModelBackupSettings {
-  /** Use another connected model when the default cannot answer. */
+  /**
+   * Use another provider when the default cannot answer. Off until the person turns it on, because
+   * it spends that provider's credit. A model on this computer is free and steps in either way.
+   */
   enabled: boolean;
   /** Let a model that runs on this computer fall back to a hosted provider. */
   localToCloud: boolean;
 }
 
-export const DEFAULT_MODEL_BACKUP: ModelBackupSettings = { enabled: true, localToCloud: false };
+export const DEFAULT_MODEL_BACKUP: ModelBackupSettings = { enabled: false, localToCloud: false };
 
 export function parseModelBackupSettings(config: unknown): ModelBackupSettings {
   if (!config || typeof config !== "object") return { ...DEFAULT_MODEL_BACKUP };
@@ -135,6 +150,13 @@ export function isLocalModelProvider(provider: string): boolean {
   return LOCAL_PROVIDERS.has(provider);
 }
 
+/** Ollama also lists models that run on its paid service; their names end in "cloud". */
+function runsOnThisComputer(candidate: BackupCandidate): boolean {
+  return (
+    isLocalModelProvider(candidate.provider) && !/[:-]cloud$/i.test(candidate.defaultModel ?? "")
+  );
+}
+
 export interface BackupCandidate {
   id: string;
   provider: string;
@@ -143,7 +165,8 @@ export interface BackupCandidate {
 
 /**
  * Which connected models may stand in for `primary`, best first.
- * One per provider; a local model is never replaced by a hosted one unless the person allowed it,
+ * One per provider. A paid provider needs the person's permission, a local model is never replaced
+ * by a hosted one unless they allowed that too,
  * and G0DM0D3 is only ever used when a prompt asks for it.
  */
 export function backupModelsFor<T extends BackupCandidate>(
@@ -152,15 +175,15 @@ export function backupModelsFor<T extends BackupCandidate>(
   settings: ModelBackupSettings,
   limit = 3,
 ): T[] {
-  if (!settings.enabled) return [];
-  const staysLocal = isLocalModelProvider(primary.provider) && !settings.localToCloud;
+  const hosted =
+    settings.enabled && (!isLocalModelProvider(primary.provider) || settings.localToCloud);
   const seen = new Set([primary.provider]);
   const picked: T[] = [];
   for (const candidate of candidates) {
     if (candidate.id === primary.id || !candidate.defaultModel) continue;
     if (seen.has(candidate.provider) || candidate.provider === "g0dm0d3") continue;
     if (candidate.provider === "scripted") continue;
-    if (staysLocal && !isLocalModelProvider(candidate.provider)) continue;
+    if (!hosted && !runsOnThisComputer(candidate)) continue;
     seen.add(candidate.provider);
     picked.push(candidate);
   }

@@ -570,55 +570,63 @@ export function createRouter(deps: RouterDeps) {
           blocks: [{ kind: "text", text: input.text }],
           clientNonce: input.clientNonce ?? null,
         });
-        const routingMembers = room.members.map(({ bot }) => ({
+        // A bot separated from Flow after it joined keeps its seat but no longer takes part.
+        const present = room.members.filter(({ bot }) => botParticipatesInFlow(bot.instructions));
+        const routingMembers = present.map(({ bot }) => ({
           botId: bot.id,
           name: bot.name,
           title: bot.title,
           description: bot.description,
         }));
         const responderBotIds = resolveGroupResponders(input.text, routingMembers);
-        const active = await deps.prisma.run.findMany({
-          where: {
-            botId: { in: responderBotIds },
-            status: { in: [...ACTIVE_RUN_STATUSES] },
-          },
-          select: { botId: true },
-        });
-        const busy = new Set(active.map((run) => run.botId));
-        const runnable = room.members.filter(
-          ({ bot }) => responderBotIds.includes(bot.id) && !busy.has(bot.id) && bot.thread,
-        );
+        const busy = new Set<string>();
         const created = [] as Array<{ id: string; botId: string }>;
-        for (const member of runnable) {
-          const bot = member.bot;
-          const task = await deps.prisma.task.create({
-            data: {
-              workspaceId: context.actor.workspaceId,
-              botId: bot.id,
-              threadId: bot.thread!.id,
-              userId: context.actor.userId,
-              prompt: input.text,
-              status: "queued",
-              groupChatId: room.id,
-              groupPromptSeq: message.seq,
+        // Checked and reserved under each bot's lock, so two messages cannot start one bot twice.
+        await deps.prisma.$transaction(async (tx) => {
+          for (const botId of [...responderBotIds].sort())
+            await tx.$queryRaw`SELECT id FROM bots WHERE id = ${botId} FOR UPDATE`;
+          const active = await tx.run.findMany({
+            where: {
+              botId: { in: responderBotIds },
+              status: { in: [...ACTIVE_RUN_STATUSES] },
             },
+            select: { botId: true },
           });
-          const run = await deps.prisma.run.create({
-            data: {
-              workspaceId: context.actor.workspaceId,
-              botId: bot.id,
-              threadId: bot.thread!.id,
-              taskId: task.id,
-              userId: context.actor.userId,
-              status: "queued",
-              trigger: "group",
-              groupChatId: room.id,
-              groupPromptSeq: message.seq,
-              clientNonce: input.clientNonce ? `${input.clientNonce}:${bot.id}` : undefined,
-            },
-          });
-          created.push({ id: run.id, botId: bot.id });
-        }
+          for (const run of active) busy.add(run.botId);
+          const runnable = present.filter(
+            ({ bot }) => responderBotIds.includes(bot.id) && !busy.has(bot.id) && bot.thread,
+          );
+          for (const member of runnable) {
+            const bot = member.bot;
+            const task = await tx.task.create({
+              data: {
+                workspaceId: context.actor.workspaceId,
+                botId: bot.id,
+                threadId: bot.thread!.id,
+                userId: context.actor.userId,
+                prompt: input.text,
+                status: "queued",
+                groupChatId: room.id,
+                groupPromptSeq: message.seq,
+              },
+            });
+            const run = await tx.run.create({
+              data: {
+                workspaceId: context.actor.workspaceId,
+                botId: bot.id,
+                threadId: bot.thread!.id,
+                taskId: task.id,
+                userId: context.actor.userId,
+                status: "queued",
+                trigger: "group",
+                groupChatId: room.id,
+                groupPromptSeq: message.seq,
+                clientNonce: input.clientNonce ? `${input.clientNonce}:${bot.id}` : undefined,
+              },
+            });
+            created.push({ id: run.id, botId: bot.id });
+          }
+        });
         for (const run of created) await deps.jobs.enqueue(runContinueJob(run.id));
         return {
           messageSeq: message.seq,
