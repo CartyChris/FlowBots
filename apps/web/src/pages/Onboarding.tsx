@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { rpc } from "../lib/rpc";
 import { BotStarters } from "./BotStarters";
+import { DetectedKeys } from "./DetectedKeys";
 
 const QUESTIONS = [
   {
@@ -254,6 +255,7 @@ export function OnboardingPage() {
               FlowBots can use local Ollama models, your API keys, or supported provider sign-ins.
               Refresh the catalog whenever you install or gain access to a new model.
             </p>
+            <DetectedKeys action="Add and continue" onImported={() => setStep("bot")} />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}

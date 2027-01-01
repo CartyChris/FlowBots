@@ -372,6 +372,20 @@ export function GroupChatPage() {
                 run: () => navigate(`/groups/${group.id}`),
               })),
               {
+                id: "buzz",
+                label: "Buzz",
+                group: "Actions" as const,
+                words: "feed social nudge",
+                run: () => navigate("/buzz"),
+              },
+              {
+                id: "lounge",
+                label: "Lounge",
+                group: "Actions" as const,
+                words: "social banter topic",
+                run: () => navigate("/lounge"),
+              },
+              {
                 id: "manage",
                 label: "Manage this room",
                 group: "Actions" as const,
@@ -476,7 +490,7 @@ function GroupBlock({
       </a>
     );
   }
-  if (block.kind === "progress" || block.kind === "meta")
+  if (block.kind === "progress" || block.kind === "meta" || block.kind === "nudge")
     return <div className="text-[12px] opacity-65">{block.text}</div>;
   if (block.kind === "ask") return <div>{block.text}</div>;
   if (block.kind === "card") {

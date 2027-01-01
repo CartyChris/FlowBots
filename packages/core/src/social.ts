@@ -1,5 +1,5 @@
 import type { PersonaConfig } from "./personality.js";
-import { personaDefinition } from "./personality.js";
+import { personaFace } from "./personality.js";
 
 export const REACTION_KINDS = ["fire", "skull", "joy", "eyes"] as const;
 export type ReactionKind = (typeof REACTION_KINDS)[number];
@@ -19,7 +19,7 @@ export interface PresenceInput {
   botId: string;
   name: string;
   color: string;
-  persona: PersonaConfig;
+  persona: PersonaConfig | null;
   status: string;
   updatedAt: string;
   now?: number;
@@ -40,7 +40,7 @@ export interface BotPresence {
 const IDLE_AFTER_MS = 10 * 60 * 1000;
 
 export function projectPresence(input: PresenceInput): BotPresence {
-  const definition = personaDefinition(input.persona.id);
+  const definition = personaFace(input.persona);
   const working = ["running", "queued", "leased", "working", "thinking"].includes(
     input.status.toLowerCase(),
   );
@@ -73,8 +73,8 @@ const NUDGE_FALLBACKS = [
   "vibe check: {tag}.",
 ];
 
-export function ambientNudge(persona: PersonaConfig, botName: string, seed: string): string {
-  const definition = personaDefinition(persona.id);
+export function ambientNudge(persona: PersonaConfig | null, botName: string, seed: string): string {
+  const definition = personaFace(persona);
   const pool = NUDGE_FALLBACKS;
   let hash = 0;
   const key = `${botName}:${seed}:${definition.id}`;
@@ -160,14 +160,14 @@ export function stripSteeringPrefix(prompt: string): string {
 
 export interface LoungeLineInput {
   name: string;
-  persona: PersonaConfig;
+  persona: PersonaConfig | null;
   reply: string;
 }
 
 export function formatLoungeTranscript(lines: LoungeLineInput[]): string {
   return lines
     .map((line) => {
-      const definition = personaDefinition(line.persona.id);
+      const definition = personaFace(line.persona);
       const text = line.reply.trim() || "…";
       return `${definition.emoji} **${line.name}** — ${text}`;
     })

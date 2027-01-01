@@ -108,7 +108,11 @@ export class PiAgentRuntime implements AgentRuntime {
         const route = await router.current();
         const model = route.model;
         const provider = model.provider;
-        const toolDefs = request.tools.length ? request.tools : builtinAgentTools;
+        const toolDefs = request.noTools
+          ? []
+          : request.tools.length
+            ? request.tools
+            : builtinAgentTools;
         const nestedAgents = new Set<Agent>();
         const host: ToolHost = {
           queue,

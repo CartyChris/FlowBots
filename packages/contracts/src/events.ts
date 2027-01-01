@@ -35,6 +35,7 @@ export const ProductEventType = z.enum([
   "usage.recorded",
   "bot.spawned",
   "bot.deleted",
+  "buzz.posted",
 ]);
 export type ProductEventType = z.infer<typeof ProductEventType>;
 
@@ -95,6 +96,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     mimeType: z.string().min(1),
     size: z.number().int().nonnegative(),
   }),
+  z.object({ kind: z.literal("nudge"), emoji: z.string(), text: z.string() }),
 ]);
 export type MessageBlock = z.infer<typeof MessageBlock>;
 

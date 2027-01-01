@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizePersona } from "./personality.js";
+import { normalizePersona, personaOrNull } from "./personality.js";
 import {
   ambientNudge,
   formatLoungeTranscript,
@@ -119,5 +119,27 @@ describe("lounge", () => {
       { name: "Moss", persona: normalizePersona("zen"), reply: "   " },
     ]);
     expect(text).toContain("**Moss** — …");
+  });
+});
+
+describe("a bot that never picked a personality", () => {
+  it("stays neutral instead of being given the default one", () => {
+    expect(personaOrNull(null)).toBeNull();
+    expect(personaOrNull(undefined)).toBeNull();
+    expect(personaOrNull({ id: "zen" })?.id).toBe("zen");
+    expect(
+      projectPresence({
+        botId: "b1",
+        name: "Plain",
+        color: "#fff",
+        persona: null,
+        status: "running",
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toMatchObject({ personaId: "none", emoji: "🤖", state: "thinking", tag: "ready to help" });
+    expect(ambientNudge(null, "Plain", "seed")).toContain("ready to help");
+    expect(formatLoungeTranscript([{ name: "Plain", persona: null, reply: "hi" }])).toBe(
+      "🤖 **Plain** — hi",
+    );
   });
 });

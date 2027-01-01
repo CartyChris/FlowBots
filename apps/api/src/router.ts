@@ -3,6 +3,7 @@ import { implement, ORPCError } from "@orpc/server";
 import {
   type AdapterContext,
   type AgentHomeStore,
+  type AgentRuntime,
   type ComputerRef,
   type JobPublisher,
   type MemoryStore,
@@ -17,6 +18,7 @@ import {
   checkpointAndRecordComputerWorkspace,
   cliHarnessDefinitions,
   destroyBot,
+  detectEnvCredentials,
   type EncryptedSecretStore,
   getActionPolicy,
   HarnessRegistry,
@@ -49,8 +51,13 @@ import {
 import {
   ACTIVE_RUN_STATUSES,
   botParticipatesInFlow,
+  LOUNGE_TOPICS,
   nextCronDate,
+  normalizePersona,
+  PERSONAS,
+  personaOrNull,
   projectMessages,
+  projectPresence,
   resolveGroupResponders,
 } from "@rakazo/core";
 import {
@@ -58,7 +65,7 @@ import {
   createRepos,
   createThreadMessage,
   IsolationError,
-  type Prisma,
+  Prisma,
   type PrismaClient,
   type ThreadEvents,
 } from "@rakazo/db";
@@ -70,6 +77,7 @@ import {
 } from "./local-connectors.js";
 import { getMission, listMissions } from "./missions.js";
 import { addScreenProxyCapability } from "./screen-proxy.js";
+import { listBuzz, listLounges, nudgeBot, startLounge } from "./social.js";
 import { queueThreadAnswer } from "./thread-answer.js";
 import { loadAllMessages, loadMessagePage } from "./thread-message-pages.js";
 
@@ -112,6 +120,7 @@ export interface RouterDeps {
   secrets: EncryptedSecretStore;
   oauthLogins: PiOAuthLogins;
   composio?: ComposioConnector;
+  runtime: AgentRuntime;
   dataDir: string;
   env: {
     defaultProvider: string;
@@ -129,6 +138,7 @@ export interface RouterDeps {
 export function createRouter(deps: RouterDeps) {
   const os = implement(appContract).$context<{ actor: Actor | null; signal?: AbortSignal }>();
   const repos = createRepos(deps.prisma);
+  const loungesRunning = new Set<string>();
 
   const authed = os.use(async ({ context, next }) => {
     if (!context.actor) throw new ORPCError("UNAUTHORIZED");
@@ -394,7 +404,10 @@ export function createRouter(deps: RouterDeps) {
         return (await hydrateBotPresence(deps.prisma, context.actor, [found]))[0]!;
       }),
       create: authed.bots.create.handler(async ({ context, input }) =>
-        repos.createBot(context.actor, input),
+        repos.createBot(context.actor, {
+          ...input,
+          persona: input.persona ? normalizePersona(input.persona) : null,
+        }),
       ),
       update: authed.bots.update.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
@@ -405,6 +418,10 @@ export function createRouter(deps: RouterDeps) {
             title: input.title,
             description: input.description,
             instructions: input.instructions,
+            persona:
+              input.persona === null
+                ? Prisma.DbNull
+                : input.persona && { ...normalizePersona(input.persona) },
             notifyOnFinish: input.notifyOnFinish,
             color: input.color,
           },
@@ -1506,6 +1523,116 @@ export function createRouter(deps: RouterDeps) {
         };
       }),
     },
+    personas: {
+      list: authed.personas.list.handler(async () =>
+        PERSONAS.map(({ voice: _voice, ...preset }) => preset),
+      ),
+    },
+    social: {
+      presence: authed.social.presence.handler(async ({ context }) =>
+        (await repos.listBots(context.actor)).map((bot) =>
+          projectPresence({
+            botId: bot.id,
+            name: bot.name,
+            color: bot.color,
+            persona: personaOrNull(bot.persona),
+            status: bot.status,
+            updatedAt: bot.updatedAt,
+          }),
+        ),
+      ),
+      buzz: authed.social.buzz.handler(async ({ context, input }) =>
+        listBuzz(deps.prisma, context.actor, input.limit),
+      ),
+      nudge: authed.social.nudge.handler(async ({ context, input }) =>
+        nudgeBot(deps, context.actor, input.botId),
+      ),
+    },
+    lounge: {
+      topics: authed.lounge.topics.handler(async () => LOUNGE_TOPICS),
+      start: authed.lounge.start.handler(async ({ context, input, signal }) => {
+        // One room at a time per person, so a double press never pays for the talk twice.
+        const { userId } = context.actor;
+        if (loungesRunning.has(userId))
+          throw new ORPCError("CONFLICT", { message: "Your bots are already in the Lounge." });
+        loungesRunning.add(userId);
+        try {
+          return await startLounge(
+            {
+              prisma: deps.prisma,
+              events: deps.events,
+              runtime: deps.runtime,
+              secretStore: deps.secrets,
+              deploymentModelKey: deps.env.openRouterKey,
+              secrets: [deps.env.openRouterKey, deps.env.composioApiKey].filter(
+                (value): value is string => Boolean(value),
+              ),
+            },
+            context.actor,
+            input,
+            signal,
+          );
+        } catch (error) {
+          if (error instanceof IsolationError) throw error;
+          throw new ORPCError("BAD_REQUEST", {
+            message: error instanceof Error ? error.message : "The Lounge stayed quiet.",
+          });
+        } finally {
+          loungesRunning.delete(userId);
+        }
+      }),
+      list: authed.lounge.list.handler(async ({ context, input }) =>
+        listLounges(deps.prisma, context.actor, input.limit),
+      ),
+    },
+    sync: {
+      scan: authed.sync.scan.handler(async ({ context }) => {
+        if (!canUseHostKeys(deps, context.actor)) return { envKeys: [] };
+        const connected = await connectedProviders(deps.prisma, context.actor);
+        return {
+          envKeys: detectEnvCredentials(process.env).flatMap((hint) =>
+            hint.modelId
+              ? [
+                  {
+                    provider: hint.provider,
+                    label: hint.label,
+                    envVar: hint.envVar,
+                    modelId: hint.modelId,
+                    connected: connected.has(hint.provider),
+                  },
+                ]
+              : [],
+          ),
+        };
+      }),
+      importEnv: authed.sync.importEnv.handler(async ({ context, input }) => {
+        if (!canUseHostKeys(deps, context.actor)) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Keys from the environment can only be added in your own local FlowBots.",
+          });
+        }
+        const connected = await connectedProviders(deps.prisma, context.actor);
+        const imported: Array<{ provider: string; label: string }> = [];
+        for (const hint of detectEnvCredentials(process.env)) {
+          if (!hint.modelId || connected.has(hint.provider)) continue;
+          if (!input.envVars.includes(hint.envVar)) continue;
+          await persistModelCredential(
+            deps,
+            context.actor,
+            {
+              provider: hint.provider,
+              plaintext: hint.apiKey,
+              label: hint.label,
+              modelId: hint.modelId,
+            },
+            // A model someone already chose stays the default.
+            { makeDefault: connected.size === 0 && imported.length === 0 },
+          );
+          imported.push({ provider: hint.provider, label: hint.label });
+        }
+        return { imported };
+      }),
+    },
     notifications: {
       registerPush: authed.notifications.registerPush.handler(async ({ context, input }) => {
         await savePushToken(deps.dataDir, context.actor.userId, input.token);
@@ -1799,6 +1926,19 @@ function assertHostHarnessAccess(deps: RouterDeps, actor: Actor): void {
   }
 }
 
+/** The server's own environment belongs to whoever runs it, never to everyone who can sign in. */
+function canUseHostKeys(deps: RouterDeps, actor: Actor): boolean {
+  return deps.env.hostHarnessesEnabled && actor.isDeploymentOwner;
+}
+
+async function connectedProviders(prisma: PrismaClient, actor: Actor): Promise<Set<string>> {
+  const rows = await prisma.userModelCredential.findMany({
+    where: { userId: actor.userId, workspaceId: actor.workspaceId },
+    select: { provider: true },
+  });
+  return new Set(rows.map((row) => row.provider));
+}
+
 function firstNonEmptyLine(value: string): string | undefined {
   return value
     .split(/\r?\n/)
@@ -1810,6 +1950,7 @@ async function persistModelCredential(
   deps: RouterDeps,
   actor: Actor,
   input: { provider: string; plaintext: string; label?: string; modelId?: string },
+  options: { makeDefault: boolean } = { makeDefault: true },
 ) {
   const stored = await deps.secrets.put(input.plaintext, {
     operationId: "cred",
@@ -1828,10 +1969,12 @@ async function persistModelCredential(
     },
   });
   const cred = await deps.prisma.$transaction(async (tx) => {
-    await tx.userModelCredential.updateMany({
-      where: { userId: actor.userId, workspaceId: actor.workspaceId },
-      data: { isDefault: false },
-    });
+    if (options.makeDefault) {
+      await tx.userModelCredential.updateMany({
+        where: { userId: actor.userId, workspaceId: actor.workspaceId },
+        data: { isDefault: false },
+      });
+    }
     return tx.userModelCredential.create({
       data: {
         userId: actor.userId,
@@ -1839,7 +1982,7 @@ async function persistModelCredential(
         provider: input.provider,
         label: input.label ?? input.provider,
         secretId: secret.id,
-        isDefault: true,
+        isDefault: options.makeDefault,
         defaultModel: input.modelId ?? deps.env.defaultModel,
       },
     });
@@ -1849,7 +1992,7 @@ async function persistModelCredential(
     provider: cred.provider,
     label: cred.label,
     hasKey: true,
-    isDefault: true,
+    isDefault: options.makeDefault,
   };
 }
 

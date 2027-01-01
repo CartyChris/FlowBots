@@ -1,3 +1,4 @@
+import { STEERING_HINTS, type SteeringHint } from "@rakazo/core";
 import { useEffect, useRef, useState } from "react";
 import { desktopBridge } from "../lib/desktop";
 
@@ -12,6 +13,8 @@ export interface ComposerActionsProps {
   onMcp: () => void;
   onHarnesses: () => void;
   onTeammate: () => void;
+  /** Steers only the message being written. */
+  onTone: (tone: SteeringHint) => void;
 }
 
 export function ComposerActions({
@@ -22,6 +25,7 @@ export function ComposerActions({
   onMcp,
   onHarnesses,
   onTeammate,
+  onTone,
 }: ComposerActionsProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -128,6 +132,25 @@ export function ComposerActions({
               onTeammate();
             }}
           />
+          <div className="mt-1 border-t border-[#2A2A2F] px-3 pt-2.5 pb-1.5">
+            <div className="mb-2 text-[12px] text-[#85858A]">Tone for this message</div>
+            <div className="flex flex-wrap gap-1.5">
+              {STEERING_HINTS.map((tone) => (
+                <button
+                  key={tone}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    onTone(tone);
+                  }}
+                  className="rounded-full border border-[#303035] px-2.5 py-1 text-[12.5px] text-[#C9C9CE] hover:bg-[#242428]"
+                >
+                  {tone}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       ) : null}
       <button

@@ -1,4 +1,4 @@
-import type { Bot } from "@rakazo/contracts";
+import type { Bot, PersonaConfigInput } from "@rakazo/contracts";
 import {
   applyBotRoleInstructions,
   BOT_ROLE_PRESETS,
@@ -8,6 +8,7 @@ import {
 import { BOT_AVATAR_FACE_CHOICES, BotAvatar } from "@rakazo/ui-web";
 import { useState } from "react";
 import { BotStarters } from "./BotStarters";
+import { PersonaPicker } from "./PersonaPicker";
 
 const CLOSE =
   "grid h-9 w-9 place-items-center rounded-[10px] text-[#85858A] hover:bg-[#1B1B1E] hover:text-[#ECECEE]";
@@ -16,12 +17,18 @@ export function CreateBotForm({
   onCreate,
   onCancel,
 }: {
-  onCreate: (input: { name: string; title: string; description: string }) => Promise<unknown>;
+  onCreate: (input: {
+    name: string;
+    title: string;
+    description: string;
+    persona: PersonaConfigInput | null;
+  }) => Promise<unknown>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [persona, setPersona] = useState<PersonaConfigInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +36,7 @@ export function CreateBotForm({
     setSaving(true);
     setError(null);
     try {
-      await onCreate({ name, title, description });
+      await onCreate({ name, title, description, persona });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create this bot.");
     } finally {
@@ -80,6 +87,7 @@ export function CreateBotForm({
           className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
         />
       </label>
+      <PersonaPicker value={persona} onChange={setPersona} />
       <button
         type="button"
         disabled={!name.trim() || saving}
@@ -105,6 +113,7 @@ export function BotSettings({
     title?: string;
     description?: string;
     instructions?: string;
+    persona?: PersonaConfigInput | null;
     color?: string;
   }) => Promise<void>;
   onExport: () => Promise<void>;
@@ -116,6 +125,7 @@ export function BotSettings({
   const storedRole = botRoleSelection(bot.instructions);
   const [role, setRole] = useState<BotRolePreset>(storedRole.role ?? "Employee");
   const [roleContext, setRoleContext] = useState(storedRole.context);
+  const [persona, setPersona] = useState<PersonaConfigInput | null>(bot.persona ?? null);
   const [color, setColor] = useState(bot.color);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -131,6 +141,7 @@ export function BotSettings({
         name,
         title,
         description,
+        persona,
         color,
         instructions: applyBotRoleInstructions(bot.instructions, role, roleContext),
       });
@@ -200,6 +211,7 @@ export function BotSettings({
           className="mt-2 w-full rounded-[11px] border border-[#26262A] bg-transparent px-3.5 py-3 text-[#ECECEE]"
         />
       </label>
+      <PersonaPicker value={persona} onChange={setPersona} />
       <label className="mt-6 block text-[14px] text-[#85858A]">
         Name
         <input

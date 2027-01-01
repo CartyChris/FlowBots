@@ -1,6 +1,7 @@
 import { Button } from "@rakazo/ui-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "../lib/rpc";
+import { DetectedKeys } from "./DetectedKeys";
 import { ModelBackupSection } from "./ModelBackupSection";
 
 type CatalogEntry = Awaited<ReturnType<typeof rpc.models.list>>[number];
@@ -386,6 +387,13 @@ export function ModelSettingsOverlay({ onClose }: { onClose: () => void }) {
               {error}
             </p>
           ) : null}
+          <DetectedKeys
+            action="Add keys"
+            onImported={(labels) => {
+              if (labels.length) setNotice(`Added ${labels.join(", ")}.`);
+              void refresh(true).catch(() => undefined);
+            }}
+          />
           <ModelBackupSection
             credentials={credentials}
             currentProvider={current.provider}

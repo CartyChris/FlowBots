@@ -92,6 +92,17 @@ const MessageView = memo(function MessageView({
             </div>
           );
         }
+        if (block.kind === "nudge") {
+          return (
+            <div
+              key={i}
+              className="flex items-center justify-center gap-2 py-1 text-[13.5px] text-[#9A9AA0] italic"
+            >
+              <span aria-hidden="true">{block.emoji}</span>
+              <span>{block.text}</span>
+            </div>
+          );
+        }
         if (block.kind === "progress") {
           return (
             <div key={i} className="flex justify-start">
