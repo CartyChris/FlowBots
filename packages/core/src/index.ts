@@ -10,6 +10,7 @@ export * from "./events.js";
 export * from "./flow-awareness.js";
 export * from "./group-chat-routing.js";
 export * from "./message-pages.js";
+export * from "./model-failure.js";
 export * from "./personality.js";
 export * from "./run-state.js";
 export * from "./runtime-fabric.js";

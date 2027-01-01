@@ -220,6 +220,16 @@ export interface MemoryCapabilities {
   markdownPortable: boolean;
 }
 
+/** Another connected model that may answer when the chosen one cannot. */
+export interface AgentModelFallback {
+  /** Identity of the stored credential, never the credential itself. */
+  key: string;
+  provider: string;
+  id: string;
+  /** Loads the credential on first use. */
+  resolve(): Promise<Pick<AgentRunRequest["model"], "apiKey" | "oauth">>;
+}
+
 export interface AgentRunRequest {
   botId: string;
   threadId: string;
@@ -231,6 +241,10 @@ export interface AgentRunRequest {
   model: {
     provider: string;
     id: string;
+    /** Identity of the stored credential, used to remember a provider that is down. */
+    key?: string;
+    /** Tried in order when this model fails before producing anything. */
+    fallbacks?: AgentModelFallback[];
     apiKey?: string;
     /** In-process OAuth credential from the encrypted store for this run. */
     oauth?: {
@@ -268,6 +282,7 @@ export type AgentRuntimeEvent =
   | { type: "ask"; text: string; detail?: string }
   | { type: "takeover"; reason: string }
   | { type: "usage"; inputTokens: number; outputTokens: number; provider: string; model: string }
+  | { type: "model"; provider: string; model: string; note: string }
   | { type: "checkpoint"; blob: string }
   | {
       type: "subagent";

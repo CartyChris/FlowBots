@@ -16,6 +16,7 @@ import { routineWakeupJob, runContinueJob } from "@rakazo/adapter-kit";
 import type { MessageBlock, RunStatus } from "@rakazo/contracts";
 import {
   assertTransition,
+  backupModelsFor,
   buildFlowRoster,
   containsSecret,
   createContextPacket,
@@ -23,8 +24,10 @@ import {
   evaluateActionPolicy,
   flowAwarenessInstruction,
   isTerminal,
+  MODEL_BACKUP_SOURCE,
   nextCronDate,
   nextFence,
+  parseModelBackupSettings,
   redactSecrets,
 } from "@rakazo/core";
 import {
@@ -415,6 +418,13 @@ export function createRunExecutor(deps: ExecutorDeps) {
           credential ?? null,
         );
         const runSecrets = [...deps.secrets, ...resolved.redact];
+        const backups = credential
+          ? backupModelsFor(
+              { id: credential.id, provider: selectedModelProvider },
+              credentials,
+              await loadModelBackupSettings(deps.prisma, run.workspaceId, run.userId),
+            )
+          : [];
         const actionScope = { workspaceId: run.workspaceId, userId: run.userId };
         const initialPolicy = await getActionPolicy(deps.prisma, actionScope, bot.id);
         const computer = await ensureComputer(deps, bot.id, context);
@@ -447,7 +457,8 @@ export function createRunExecutor(deps: ExecutorDeps) {
         let lastProgressAt = 0;
         let lastComputerFrameId: string | undefined;
         let terminalCheckpointComplete = false;
-        const progressRedactor = createStreamingRedactor(runSecrets);
+        let progressRedactor = createStreamingRedactor(runSecrets);
+        let modelNote = "";
         const scripted = deps.runtime.describe().capabilities.scripted;
         const script = scripted
           ? inferScript(task.prompt, resumeFromTakeover ? "takeover" : undefined)
@@ -948,6 +959,25 @@ export function createRunExecutor(deps: ExecutorDeps) {
               model: {
                 provider: selectedModelProvider,
                 id: selectedModelId,
+                key: credential ? `${credential.id}:${selectedModelId}` : undefined,
+                fallbacks: backups.map((backup) => ({
+                  key: `${backup.id}:${backup.defaultModel}`,
+                  provider: backup.provider,
+                  id: backup.defaultModel!,
+                  resolve: async () => {
+                    const auth = await resolveModelKey(deps, run.userId, run.workspaceId, backup);
+                    // Redact this key everywhere from here on, including text already streaming.
+                    runSecrets.push(...auth.redact);
+                    pendingProgress += progressRedactor.finish();
+                    progressRedactor = createStreamingRedactor(runSecrets);
+                    return {
+                      apiKey: auth.oauth ? undefined : auth.apiKey,
+                      oauth: auth.oauth
+                        ? { credential: auth.oauth, persist: auth.persistOAuth }
+                        : undefined,
+                    };
+                  },
+                })),
                 apiKey: resolved.oauth ? undefined : resolved.apiKey,
                 oauth: resolved.oauth
                   ? { credential: resolved.oauth, persist: resolved.persistOAuth }
@@ -1143,6 +1173,12 @@ export function createRunExecutor(deps: ExecutorDeps) {
                   },
                 ]);
               }
+            } else if (event.type === "model") {
+              modelNote = redactSecrets(event.note, runSecrets);
+              await deps.prisma.run.updateMany({
+                where: { id: runId, status: "running", leaseOwner: workerId, leaseFence: fence },
+                data: { modelProvider: event.provider, modelId: event.model },
+              });
             } else if (event.type === "usage") {
               await deps.prisma.usageRecord.create({
                 data: {
@@ -1158,6 +1194,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
               });
             } else if (event.type === "done") {
               assembled = assembled || event.text || assembled;
+              if (event.finishReason === "error") modelNote = "";
             }
           }
 
@@ -1218,7 +1255,11 @@ export function createRunExecutor(deps: ExecutorDeps) {
             throw new Error("refusing to persist a secret in the thread");
           }
           if (!(await renewRunLease(deps, runId, workerId, fence))) return;
-          const finalBlocks: MessageBlock[] = [{ kind: "text", text }, ...finalFileBlocks];
+          const finalBlocks: MessageBlock[] = [
+            { kind: "text", text },
+            ...finalFileBlocks,
+            ...(modelNote ? [{ kind: "meta" as const, text: modelNote }] : []),
+          ];
           const completed = run.groupChatId
             ? await finalizeGroupRun(deps.prisma, {
                 workspaceId: run.workspaceId,
@@ -1552,6 +1593,15 @@ async function runSandboxCommand(
     if (event.type === "exit") code = event.code;
   }
   return { stdout, stderr, code };
+}
+
+async function loadModelBackupSettings(prisma: PrismaClient, workspaceId: string, userId: string) {
+  const row = await prisma.capabilityInstall.findFirst({
+    where: { workspaceId, userId, source: MODEL_BACKUP_SOURCE },
+    orderBy: { createdAt: "desc" },
+    select: { config: true },
+  });
+  return parseModelBackupSettings(row?.config);
 }
 
 async function resolveModelKey(
