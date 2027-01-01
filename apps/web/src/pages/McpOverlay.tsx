@@ -72,9 +72,9 @@ export function McpOverlay({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-[rgba(4,4,5,.68)] p-8">
-      <div className="flex h-[780px] w-[980px] max-w-full flex-col overflow-hidden rounded-[26px] border border-[#26262A] bg-[#141416] shadow-[0_40px_100px_rgba(0,0,0,.58)]">
-        <div className="flex items-start justify-between border-b border-[#202023] px-8 py-6">
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-[rgba(4,4,5,.68)] md:p-8">
+      <div className="flex h-full w-full md:h-[780px] md:max-h-full md:w-[980px] max-w-full flex-col overflow-hidden md:rounded-[26px] md:border border-[#26262A] bg-[#141416] shadow-[0_40px_100px_rgba(0,0,0,.58)]">
+        <div className="flex items-start justify-between border-b border-[#202023] px-5 md:px-8 py-6">
           <div>
             <h2 className="text-2xl font-medium text-[#F1F1F2]">MCP servers</h2>
             <p className="mt-1 text-[13.5px] text-[#7A7A80]">
@@ -91,7 +91,7 @@ export function McpOverlay({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div className="rk-scroll grid flex-1 gap-6 overflow-y-auto px-8 py-6 lg:grid-cols-[.9fr_1.1fr]">
+        <div className="rk-scroll grid flex-1 gap-6 overflow-y-auto px-5 md:px-8 py-6 lg:grid-cols-[.9fr_1.1fr]">
           <section>
             <div className="mb-3 text-[13px] font-medium uppercase tracking-[.08em] text-[#66666C]">
               Configured

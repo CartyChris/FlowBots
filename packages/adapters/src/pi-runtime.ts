@@ -10,6 +10,7 @@ import type {
   AgentToolExecutionResult,
   ConnectorTool,
 } from "@rakazo/adapter-kit";
+import { classifyModelFailure, describeModelFailure, modelFailureReason } from "@rakazo/core";
 import { builtinAgentTools, DELEGATION_TOOL_NAMES } from "./builtin-tools.js";
 import {
   externalRuntimeModel,
@@ -19,6 +20,7 @@ import {
   providerHistoryLimit,
   VENICE_PROVIDER_ID,
 } from "./external-models.js";
+import { type ModelRoute, ModelRouter, type ModelRouteSource } from "./model-resilience.js";
 import { OLLAMA_PROVIDER_ID, ollamaStreamSimple } from "./ollama-provider.js";
 import { ollamaRuntimeModel } from "./ollama-runtime.js";
 import { PiRuntimeCredentialStore, toOAuthCredential } from "./pi-credentials.js";
@@ -38,7 +40,13 @@ export class PiAgentRuntime implements AgentRuntime {
       id: "pi",
       contractVersion: "1",
       adapterVersion: "0.1.0",
-      capabilities: { streaming: true, compaction: true, tools: true, scripted: false },
+      capabilities: {
+        streaming: true,
+        compaction: true,
+        tools: true,
+        scripted: false,
+        executorTools: true,
+      },
     };
   }
 
@@ -54,38 +62,59 @@ export class PiAgentRuntime implements AgentRuntime {
 
     const work = (async () => {
       try {
-        const provider =
+        const requestedProvider =
           request.model.provider === "scripted" ? "openrouter" : request.model.provider;
         const modelId =
           request.model.id === "scripted"
             ? (process.env.PI_DEFAULT_MODEL ?? "deepseek/deepseek-v4-flash-0731")
             : request.model.id;
-        const models = modelsForRequest(request, provider);
-        const model =
-          externalRuntimeModel(provider, modelId) ??
-          (provider === OLLAMA_PROVIDER_ID
-            ? ollamaRuntimeModel(modelId)
-            : (models.getModel(provider, modelId) ?? models.getModel("openrouter", modelId)));
-        if (!model) {
-          queue.push({ type: "text", text: `Unknown model ${provider}/${modelId}` });
-          queue.push({ type: "done", finishReason: "unknown" });
-          return;
+        const router = new ModelRouter(
+          [
+            modelRouteSource(
+              request.model.key ?? `${requestedProvider}/${modelId}`,
+              requestedProvider,
+              modelId,
+              async () => {
+                if (request.model.unavailable) throw new Error(request.model.unavailable);
+                return request.model;
+              },
+            ),
+            ...(request.model.fallbacks ?? []).map((fallback) =>
+              modelRouteSource(fallback.key, fallback.provider, fallback.id, fallback.resolve),
+            ),
+          ],
+          {
+            onSwitch: ({ from, to, kind, route }) => {
+              const earlier = router.tried.filter((label) => label !== from && label !== to);
+              queue.push({
+                type: "model",
+                provider: route.model.provider,
+                model: route.model.id,
+                note: earlier.length
+                  ? `Answered by ${to} because ${[...earlier, from].join(" and ")} could not`
+                  : `Answered by ${to} because ${from} ${modelFailureReason(kind)}`,
+              });
+            },
+          },
+        );
+        if (router.startsOnBackup) {
+          queue.push({
+            type: "model",
+            provider: router.currentLabel.split("/")[0] ?? "",
+            model: router.currentLabel.slice(router.currentLabel.indexOf("/") + 1),
+            note: `Answered by ${router.currentLabel} while ${router.primaryLabel()} recovers`,
+          });
         }
-
-        const apiKey =
-          provider === OLLAMA_PROVIDER_ID
-            ? "ollama"
-            : request.model.oauth
-              ? undefined
-              : (request.model.apiKey ?? providerEnvironmentApiKey(provider));
+        const route = await router.current();
+        const model = route.model;
+        const provider = model.provider;
         const toolDefs = request.tools.length ? request.tools : builtinAgentTools;
         const nestedAgents = new Set<Agent>();
         const host: ToolHost = {
           queue,
           request,
-          models,
+          router,
           model,
-          apiKey,
           nestedAgents,
           subagentGate: createGate(MAX_PARALLEL_SUBAGENTS),
           signal,
@@ -97,8 +126,8 @@ export class PiAgentRuntime implements AgentRuntime {
         const history = historyLimit === undefined ? fullHistory : fullHistory.slice(-historyLimit);
 
         const agent = new Agent({
-          streamFn: (m, ctx, options) => streamModel(models, m, ctx, options),
-          getApiKey: async () => apiKey,
+          // The router picks the model and its key; the agent only keeps the conversation.
+          streamFn: (_model, ctx, options) => router.stream(ctx, options),
           transformContext: async (messages) => pruneComputerScreenshotContext(messages),
           initialState: {
             systemPrompt:
@@ -148,8 +177,8 @@ export class PiAgentRuntime implements AgentRuntime {
                 type: "usage",
                 inputTokens: event.message.usage.input ?? 0,
                 outputTokens: event.message.usage.output ?? 0,
-                provider: model.provider,
-                model: model.id,
+                provider: event.message.provider ?? model.provider,
+                model: event.message.model ?? model.id,
               });
             }
           }
@@ -162,7 +191,17 @@ export class PiAgentRuntime implements AgentRuntime {
 
         const error = agent.state.errorMessage;
         if (error) {
-          queue.push({ type: "text", text: `I hit a problem: ${sanitizeError(error)}` });
+          const failure = router.failure;
+          queue.push({
+            type: "text",
+            text: `${streamed ? "\n\n" : ""}${describeModelFailure({
+              kind: failure.kind === "other" ? classifyModelFailure(error) : failure.kind,
+              model: failure.label,
+              detail: sanitizeError(error),
+              tried: router.tried,
+              offer: request.model.offer,
+            })}`,
+          });
           queue.push({ type: "done", text: sanitizeError(error), finishReason: "error" });
           return;
         }
@@ -244,6 +283,40 @@ export function mapAssistantFinishReason(message: unknown): AgentFinishReason {
   return "unknown";
 }
 
+function modelRouteSource(
+  key: string,
+  provider: string,
+  modelId: string,
+  resolve: () => Promise<ModelAuth>,
+): ModelRouteSource {
+  return {
+    key,
+    label: `${provider}/${modelId}`,
+    async open(): Promise<ModelRoute> {
+      const auth = await resolve();
+      const models = modelsForAuth(auth, provider);
+      const model =
+        externalRuntimeModel(provider, modelId) ??
+        (provider === OLLAMA_PROVIDER_ID
+          ? ollamaRuntimeModel(modelId)
+          : (models.getModel(provider, modelId) ?? models.getModel("openrouter", modelId)));
+      if (!model) throw new Error(`Unknown model ${provider}/${modelId}`);
+      const apiKey =
+        provider === OLLAMA_PROVIDER_ID
+          ? "ollama"
+          : auth.oauth
+            ? undefined
+            : (auth.apiKey ?? providerEnvironmentApiKey(provider));
+      return {
+        key,
+        label: `${provider}/${modelId}`,
+        model,
+        stream: (context, options) => streamModel(models, model, context, { ...options, apiKey }),
+      };
+    },
+  };
+}
+
 function streamModel(
   models: Models,
   model: Model<Api>,
@@ -259,8 +332,10 @@ function streamModel(
   return models.streamSimple(model, context, options);
 }
 
-function modelsForRequest(request: AgentRunRequest, provider: string): Models {
-  const oauth = request.model.oauth;
+type ModelAuth = Pick<AgentRunRequest["model"], "apiKey" | "oauth">;
+
+function modelsForAuth(auth: ModelAuth, provider: string): Models {
+  const oauth = auth.oauth;
   if (!oauth) return catalogModels;
 
   const persist = oauth.persist;
@@ -428,6 +503,15 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
       const args = (params ?? {}) as Record<string, unknown>;
       const executionId = toolCallId || `${host.request.runId}:${tool.name}`;
       host.queue.push({ type: "tool", name: tool.name, args, executionId });
+      if (tool.name === "request_takeover" || tool.name === "run_subagent") {
+        if (
+          host.signal.aborted ||
+          (host.request.allowRuntimeTool && !(await host.request.allowRuntimeTool(tool.name)))
+        )
+          throw new Error(
+            "This runtime control is not permitted by the current policy or run state.",
+          );
+      }
       if (tool.name === "request_takeover") {
         host.queue.push({
           type: "takeover",
@@ -465,6 +549,16 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
 async function executeSubagent(host: ToolHost, executionId: string, args: Record<string, unknown>) {
   if (host.depth > 0) return "Subagents cannot nest further.";
   await host.subagentGate.acquire();
+  try {
+    if (
+      host.signal.aborted ||
+      (host.request.allowRuntimeTool && !(await host.request.allowRuntimeTool("run_subagent")))
+    )
+      throw new Error("Subagent is not permitted by the current policy or run state.");
+  } catch (error) {
+    host.subagentGate.release();
+    throw error;
+  }
   const agentId = executionId;
   const name =
     String(args.name ?? "helper")
@@ -486,8 +580,7 @@ async function executeSubagent(host: ToolHost, executionId: string, args: Record
   );
   const nestedHost: ToolHost = { ...host, depth: 1 };
   const nested = new Agent({
-    streamFn: (m, ctx, options) => streamModel(host.models, m, ctx, options),
-    getApiKey: async () => host.apiKey,
+    streamFn: (_model, ctx, options) => host.router.stream(ctx, options),
     transformContext: async (messages) => pruneComputerScreenshotContext(messages),
     initialState: {
       systemPrompt: [
@@ -546,8 +639,8 @@ async function executeSubagent(host: ToolHost, executionId: string, args: Record
           type: "usage",
           inputTokens: event.message.usage.input ?? 0,
           outputTokens: event.message.usage.output ?? 0,
-          provider: host.model.provider,
-          model: host.model.id,
+          provider: event.message.provider ?? host.model.provider,
+          model: event.message.model ?? host.model.id,
         });
       }
     }
@@ -772,9 +865,8 @@ interface EventQueue {
 interface ToolHost {
   queue: EventQueue;
   request: AgentRunRequest;
-  models: Models;
+  router: ModelRouter;
   model: Model<Api>;
-  apiKey: string | undefined;
   nestedAgents: Set<Agent>;
   subagentGate: { acquire(): Promise<void>; release(): void };
   signal: AbortSignal;

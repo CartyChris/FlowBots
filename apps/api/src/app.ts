@@ -19,6 +19,7 @@ import {
   LocalAgentHomeStore,
   LocalArtifactStore,
   listMessageReactions,
+  listReactionsForMessages,
   McpConnector,
   PeerConnector,
   PiAgentRuntime,
@@ -224,6 +225,14 @@ export async function createApp(
       return c.json({ error: "Not available in version 1" }, 404);
     }
     return auth.handler(c.req.raw);
+  });
+  app.get("/api/reactions", async (c) => {
+    const session = await auth.api.getSession({ headers: sessionHeaders(c.req.raw) });
+    if (!session?.user) return c.json({ error: "Unauthorized" }, 401);
+    const actor = await requireMembership(prisma, session.user.id).catch(() => null);
+    if (!actor) return c.json({ error: "Forbidden" }, 403);
+    const ids = (c.req.query("ids") ?? "").split(",");
+    return c.json(await listReactionsForMessages(prisma, actor, ids));
   });
   app.get("/api/reactions/:messageId", async (c) => {
     const session = await auth.api.getSession({ headers: sessionHeaders(c.req.raw) });

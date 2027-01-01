@@ -59,6 +59,44 @@ export async function listMessageReactions(
   return reactionSummary(prisma, actor, normalized);
 }
 
+export const MAX_REACTION_BATCH = 200;
+
+/** Reactions for many messages at once. Messages the actor cannot read are simply left out. */
+export async function listReactionsForMessages(
+  prisma: PrismaClient,
+  actor: ReactionActor,
+  messageIds: readonly string[],
+): Promise<Record<string, ReactionSummary[]>> {
+  const ids = [...new Set(messageIds.map((id) => id.trim()).filter(Boolean))].slice(
+    0,
+    MAX_REACTION_BATCH,
+  );
+  if (ids.length === 0) return {};
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ messageId: string; kind: string; actorKey: string }>
+  >(
+    `SELECT r."messageId", r."kind", r."actorKey"
+     FROM "message_reactions" r
+     INNER JOIN "messages" m ON m."id" = r."messageId"
+     INNER JOIN "threads" t ON t."id" = m."threadId"
+     WHERE r."messageId" = ANY($1::text[]) AND r."workspaceId" = $2
+       AND t."workspaceId" = $2 AND t."userId" = $3
+     ORDER BY r."createdAt" ASC, r."id" ASC`,
+    ids,
+    actor.workspaceId,
+    actor.userId,
+  );
+  const grouped = new Map<string, Array<{ kind: string; actorKey: string }>>();
+  for (const row of rows) {
+    const list = grouped.get(row.messageId) ?? [];
+    list.push(row);
+    grouped.set(row.messageId, list);
+  }
+  return Object.fromEntries(
+    [...grouped].map(([messageId, list]) => [messageId, summarizeReactions(list, actor)]),
+  );
+}
+
 async function assertMessageAccess(
   prisma: PrismaClient,
   actor: ReactionActor,
@@ -90,6 +128,13 @@ async function reactionSummary(
     messageId,
     actor.workspaceId,
   );
+  return summarizeReactions(rows, actor);
+}
+
+function summarizeReactions(
+  rows: ReadonlyArray<{ kind: string; actorKey: string }>,
+  actor: ReactionActor,
+): ReactionSummary[] {
   const mine = actor.actorKey ?? `user:${actor.userId}`;
   const grouped = new Map<ReactionKind, ReactionSummary>();
   for (const row of rows) {

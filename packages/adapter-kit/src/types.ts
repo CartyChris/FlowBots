@@ -1,6 +1,8 @@
 import type { SandboxKind } from "@rakazo/contracts";
 
 export interface AdapterContext {
+  /** Executor-owned proof; personalities and child tasks never grant a lease. */
+  runLease?: { owner: string; fence: number };
   operationId: string;
   traceId: string;
   workspaceId: string;
@@ -218,6 +220,16 @@ export interface MemoryCapabilities {
   markdownPortable: boolean;
 }
 
+/** Another connected model that may answer when the chosen one cannot. */
+export interface AgentModelFallback {
+  /** Identity of the stored credential, never the credential itself. */
+  key: string;
+  provider: string;
+  id: string;
+  /** Loads the credential on first use. */
+  resolve(): Promise<Pick<AgentRunRequest["model"], "apiKey" | "oauth">>;
+}
+
 export interface AgentRunRequest {
   botId: string;
   threadId: string;
@@ -229,6 +241,14 @@ export interface AgentRunRequest {
   model: {
     provider: string;
     id: string;
+    /** Identity of the stored credential, used to remember a provider that is down. */
+    key?: string;
+    /** Tried in order when this model fails before producing anything. */
+    fallbacks?: AgentModelFallback[];
+    /** Connected providers the person has not allowed as a backup, offered when this model fails. */
+    offer?: { providers: string[]; leavesComputer: boolean };
+    /** Why the credential could not be prepared. The run then starts on the first fallback. */
+    unavailable?: string;
     apiKey?: string;
     /** In-process OAuth credential from the encrypted store for this run. */
     oauth?: {
@@ -238,6 +258,8 @@ export interface AgentRunRequest {
   };
   resumeFromCheckpoint?: string;
   script?: ScriptedTurn[];
+  /** Live authorization for controls handled inside the runtime rather than by executeTool. */
+  allowRuntimeTool?: (name: string) => Promise<boolean>;
   executeTool?: (
     name: string,
     args: Record<string, unknown>,
@@ -264,6 +286,7 @@ export type AgentRuntimeEvent =
   | { type: "ask"; text: string; detail?: string }
   | { type: "takeover"; reason: string }
   | { type: "usage"; inputTokens: number; outputTokens: number; provider: string; model: string }
+  | { type: "model"; provider: string; model: string; note: string }
   | { type: "checkpoint"; blob: string }
   | {
       type: "subagent";
@@ -280,6 +303,8 @@ export interface AgentRuntimeCapabilities {
   streaming: boolean;
   compaction: boolean;
   tools: boolean;
+  /** All side-effecting model tools use the host executor callback, not a private host harness. */
+  executorTools?: boolean;
   scripted: boolean;
 }
 

@@ -9,14 +9,16 @@ export function WelcomePage() {
         <WindowChrome />
       </div>
       <div className="flex flex-1 flex-col items-center justify-center gap-11 pb-[90px]">
-        <div className="flex items-center gap-[26px]">
-          <div className="flex h-[88px] w-[88px] items-center justify-center gap-[13px] rounded-full bg-[#F2F2F0]">
+        <div className="flex items-center gap-4 md:gap-[26px]">
+          <div className="flex h-[64px] w-[64px] md:h-[88px] md:w-[88px] items-center justify-center gap-[13px] rounded-full bg-[#F2F2F0]">
             <span className="h-6 w-[11px] rounded-full bg-[#101012]" />
             <span className="h-6 w-[11px] rounded-full bg-[#101012]" />
           </div>
-          <div className="text-[76px] leading-none tracking-[-0.03em] text-white">FlowBots</div>
+          <div className="text-[48px] leading-none tracking-[-0.03em] text-white md:text-[76px]">
+            <div>FlowBots</div>
+          </div>
         </div>
-        <p className="max-w-[600px] text-center text-[27px] leading-[1.4] text-[#E4E4E6]">
+        <p className="max-w-[600px] text-center px-6 text-[20px] md:text-[27px] leading-[1.4] text-[#E4E4E6]">
           Your team of always-on agents
           <br />
           that you can give real work to.

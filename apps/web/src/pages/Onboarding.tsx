@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { rpc } from "../lib/rpc";
+import { BotStarters } from "./BotStarters";
 
 const QUESTIONS = [
   {
@@ -38,6 +39,24 @@ type CatalogEntry = {
   signIn?: "device-code";
 };
 
+/** The providers most people arrive with come first; the rest keep their catalog order. */
+const COMMON_PROVIDERS = [
+  "openrouter",
+  "openai-codex",
+  "anthropic",
+  "openai",
+  "google",
+  "github-copilot",
+  "xai",
+  "ollama",
+  "venice",
+];
+
+function providerRank(provider: string) {
+  const index = COMMON_PROVIDERS.indexOf(provider);
+  return index < 0 ? COMMON_PROVIDERS.length : index;
+}
+
 function providerHint(entry: CatalogEntry) {
   if (entry.signIn === "device-code") {
     if (entry.provider === "openai-codex") return "ChatGPT Plus/Pro";
@@ -67,6 +86,7 @@ export function OnboardingPage() {
     verificationUri: string;
     userCode: string;
   } | null>(null);
+  const [creating, setCreating] = useState(false);
   const [oauthPending, setOauthPending] = useState(false);
 
   useEffect(() => {
@@ -93,7 +113,7 @@ export function OnboardingPage() {
     for (const entry of catalog) {
       if (!seen.has(entry.provider)) seen.set(entry.provider, entry);
     }
-    return [...seen.values()];
+    return [...seen.values()].sort((a, b) => providerRank(a.provider) - providerRank(b.provider));
   }, [catalog]);
 
   const filteredProviders = useMemo(() => {
@@ -199,28 +219,37 @@ export function OnboardingPage() {
   }
 
   async function createBot() {
-    const instructions = answers.length
-      ? `User setup:\n${answers.map((a) => `- ${a}`).join("\n")}`
-      : description;
-    const bot = await rpc.bots.create({
-      name: name.trim(),
-      title,
-      description,
-      instructions,
-      notifyOnFinish: true,
-    });
-    navigate(`/app/${bot.id}`);
+    // The answers add to what this bot is for; they never replace it.
+    const setup = answers.length ? `User setup:\n${answers.map((a) => `- ${a}`).join("\n")}` : "";
+    const instructions = [description.trim(), setup].filter(Boolean).join("\n\n");
+    setCreating(true);
+    setError(null);
+    try {
+      const bot = await rpc.bots.create({
+        name: name.trim(),
+        title,
+        description,
+        instructions,
+        notifyOnFinish: true,
+      });
+      navigate(`/app/${bot.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create this bot.");
+      setCreating(false);
+    }
   }
 
   const question = QUESTIONS[answers.length];
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-[#0D0D0E] px-6">
-      <div className="w-[560px]">
+    <div className="flex min-h-full items-center justify-center bg-[#0D0D0E] px-5 py-[max(28px,env(safe-area-inset-top))]">
+      <div className="w-full max-w-[560px]">
         {step === "loading" ? <p className="text-[#85858A]">Loading…</p> : null}
         {step === "model" ? (
           <div>
-            <h1 className="text-[32px] font-medium text-[#F1F1F2]">Connect a model</h1>
+            <h1 className="text-[27px] md:text-[32px] font-medium text-[#F1F1F2]">
+              Connect a model
+            </h1>
             <p className="mt-2 text-[#85858A]">
               FlowBots can use local Ollama models, your API keys, or supported provider sign-ins.
               Refresh the catalog whenever you install or gain access to a new model.
@@ -356,8 +385,17 @@ export function OnboardingPage() {
         ) : null}
         {step === "bot" ? (
           <div>
-            <h1 className="text-[32px] font-medium text-[#F1F1F2]">Create your first bot</h1>
-            <label className="mt-8 block text-sm text-[#85858A]">
+            <h1 className="text-[27px] md:text-[32px] font-medium text-[#F1F1F2]">
+              Create your first bot
+            </h1>
+            <BotStarters
+              onPick={(starter) => {
+                setName(starter.name);
+                setTitle(starter.title);
+                setDescription(starter.description);
+              }}
+            />
+            <label className="mt-6 block text-sm text-[#85858A]">
               Name
               <input
                 value={name}
@@ -418,15 +456,17 @@ export function OnboardingPage() {
         ) : null}
         {step === "questions" && !question ? (
           <div>
-            <h1 className="text-[32px] font-medium text-[#F1F1F2]">You’re set.</h1>
+            <h1 className="text-[27px] md:text-[32px] font-medium text-[#F1F1F2]">You’re set.</h1>
             <p className="mt-2 text-[#85858A]">I’ll pick up work the moment you send it.</p>
             <button
               type="button"
+              disabled={creating}
               onClick={() => void createBot()}
-              className="mt-6 rounded-[11px] bg-[#F1F1EF] px-5 py-2.5 text-[#17171A]"
+              className="mt-6 rounded-[11px] bg-[#F1F1EF] px-5 py-2.5 text-[#17171A] disabled:opacity-50"
             >
-              Open Rakazo
+              {creating ? "Opening…" : "Open FlowBots"}
             </button>
+            {error ? <p className="mt-3 text-sm text-[#F08A4B]">{error}</p> : null}
           </div>
         ) : null}
       </div>

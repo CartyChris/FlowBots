@@ -33,7 +33,7 @@ export function AuthPage({ mode }: { mode: "in" | "up" }) {
 
   return (
     <div className="flex min-h-full items-center justify-center bg-[#F7F7F4] px-6 py-16 text-[#1B1B1E]">
-      <form onSubmit={submit} className="flex w-[460px] flex-col items-center">
+      <form onSubmit={submit} className="flex w-full max-w-[460px] px-5 flex-col items-center">
         <div className="flex h-[74px] w-[74px] items-center justify-center gap-[11px] rounded-full bg-[#16161A]">
           <span className="h-5 w-[9px] rounded-full bg-[#F7F7F4]" />
           <span className="h-5 w-[9px] rounded-full bg-[#F7F7F4]" />

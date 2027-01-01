@@ -19,6 +19,7 @@ function mapBot(
   },
   preview = "",
   status = "idle",
+  lastMessage?: Bot["lastMessage"],
 ): Bot {
   if (!bot.thread) {
     throw new IsolationError("Bot is missing its thread");
@@ -36,6 +37,7 @@ function mapBot(
     threadId: bot.thread.id,
     preview,
     status,
+    ...(lastMessage ? { lastMessage } : {}),
     createdAt: bot.createdAt.toISOString(),
     updatedAt: bot.updatedAt.toISOString(),
   };
@@ -63,12 +65,24 @@ export function createRepos(prisma: PrismaClient) {
         orderBy: { updatedAt: "desc" },
       });
       return bots.map((bot) => {
-        const blocks = (bot.thread?.messages[0]?.blocks ?? []) as Array<{
+        const last = bot.thread?.messages[0];
+        const blocks = (last?.blocks ?? []) as Array<{
           kind?: string;
           text?: string;
         }>;
         const preview = blocks.find((block) => block.text)?.text ?? "";
-        return mapBot(bot, preview, bot.runs[0]?.status ?? "idle");
+        return mapBot(
+          bot,
+          preview,
+          bot.runs[0]?.status ?? "idle",
+          last
+            ? {
+                seq: last.seq,
+                role: last.role as "user" | "bot" | "system",
+                createdAt: last.createdAt.toISOString(),
+              }
+            : undefined,
+        );
       });
     },
 

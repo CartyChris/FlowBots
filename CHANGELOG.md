@@ -15,6 +15,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Mobile: point the app at a self-hosted API origin, a native iOS inbox, and take control of the live desktop.
 - Revoke for connected Composio plugins.
 - Routines in plain language instead of raw cron.
+- Backup models: when a bot's model is busy, out of credit, unavailable or refusing its key, FlowBots retries and can then finish the task on another provider you connected. That spends the other provider's credit, so it is off until you turn it on in Models or from the offer under a failed answer. A model on this computer is free and steps in by itself. The chat says which one answered and why.
+- Chat on a phone: the chat list is a drawer, and the computer, routine and settings panels use the full width.
+- Quick switcher (Ctrl or Command K) for chats, rooms and tools.
+- Drafts are kept for each chat, including after a reload, and a failed send keeps your text.
+- Unread marks, message times, copy, and paste or drop files into the message box.
+- Starter bots (Planner, Researcher, Developer, Writer) and example first tasks.
+- Delete a group chat from its editor, and pause or resume a routine.
+
+### Changed
+
+- The app appears after about 40 percent less code has loaded. Studios, settings and overlays load when opened.
+- Group chat lists use a fixed number of database queries instead of reading every message of every room.
+- New routines use this computer's time zone instead of UTC.
+- Model failures are explained in plain words with a next step.
+
+### Fixed
+
+- Rooms with more than 500 messages opened at the oldest messages and never showed new ones.
+- Attached text files lost their line breaks.
+- The approval "Edit first" button did nothing.
+- Avatar moods and work signs were drawn without their stylesheet.
+- The desktop toolbar covered the computer panel.
 
 ### Removed
 
