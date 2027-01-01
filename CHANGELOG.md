@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Open pages load about 40 percent less code before the chat shows. Studios, settings and overlays load when opened.
+- The app appears after about 40 percent less code has loaded. Studios, settings and overlays load when opened.
 - Group chat lists use a fixed number of database queries instead of reading every message of every room.
 - New routines use this computer's time zone instead of UTC.
 - Model failures are explained in plain words with a next step.
