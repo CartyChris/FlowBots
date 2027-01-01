@@ -212,4 +212,24 @@ describe("ModelRouter", () => {
     expect(router.tried).toEqual(["a/one", "b/two"]);
     expect(router.failure).toEqual({ kind: "missing", label: "b/two" });
   });
+
+  it("keeps helpers that fail side by side on the next model instead of skipping one", async () => {
+    const calls: string[] = [];
+    const switches: ModelSwitch[] = [];
+    const router = new ModelRouter(
+      [
+        provider("main/a", [{ fail: "402 insufficient credits" }], calls),
+        provider("second/b", [{ say: "done" }], calls),
+        provider("third/c", [{ say: "never needed" }], calls),
+      ],
+      { onSwitch: (change) => switches.push(change) },
+    );
+
+    const results = await Promise.all([play(router), play(router), play(router)]);
+
+    expect(results.map((result) => result.text)).toEqual(["done", "done", "done"]);
+    expect(calls).not.toContain("third/c");
+    expect(switches.map((change) => change.to)).toEqual(["second/b"]);
+    expect(router.tried).toEqual(["main/a"]);
+  });
 });

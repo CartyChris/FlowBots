@@ -137,9 +137,14 @@ export class ModelRouter {
     const delays = this.options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
     let attempt = 0;
     for (;;) {
-      const outcome = await this.attempt(context, options, output);
+      // Helpers share this router and run side by side, so remember which model this call used.
+      const index = this.index;
+      const source = this.sources[index]!;
+      const outcome = await this.attempt(index, context, options, output);
       if (outcome.settled) {
-        cooling.delete(this.sources[this.index]!.key);
+        if (!outcome.failed) cooling.delete(source.key);
+        else if (outcome.failed.stopReason !== "aborted")
+          this.note(index, classifyModelFailure(outcome.failed.errorMessage));
         return;
       }
       const failed = outcome.error;
@@ -148,10 +153,15 @@ export class ModelRouter {
         return;
       }
       const kind = classifyModelFailure(failed.errorMessage);
+      if (kind !== "refused" && this.index !== index) {
+        // Another helper already moved on from this model: join it instead of skipping one.
+        attempt = 0;
+        continue;
+      }
       const delayMs = delays[attempt];
       if (kind === "busy" && delayMs !== undefined) {
         attempt += 1;
-        this.options.onRetry?.({ label: this.currentLabel, attempt, delayMs });
+        this.options.onRetry?.({ label: source.label, attempt, delayMs });
         if (await sleep(delayMs, options.signal)) continue;
         output.push({
           type: "error",
@@ -160,7 +170,7 @@ export class ModelRouter {
         });
         return;
       }
-      this.note(this.index, kind);
+      this.note(index, kind);
       // A provider that declines the content is an answer, not an outage: it is never rerouted.
       if (kind === "refused" || !this.advance(kind)) {
         output.push({ type: "error", reason: "error", error: failed });
@@ -171,15 +181,19 @@ export class ModelRouter {
   }
 
   private async attempt(
+    index: number,
     context: Context,
     options: SimpleStreamOptions,
     output: AssistantMessageEventStream,
-  ): Promise<{ settled: true } | { settled: false; error: AssistantMessage }> {
+  ): Promise<
+    { settled: true; failed?: AssistantMessage } | { settled: false; error: AssistantMessage }
+  > {
     const held: AssistantMessageEvent[] = [];
     let committed = false;
-    const label = this.currentLabel;
+    const label = this.sources[index]!.label;
+    let failed: AssistantMessage | undefined;
     try {
-      const route = await this.open(this.index);
+      const route = await this.open(index);
       for await (const event of route.stream(context, options)) {
         if (event.type === "error" && !committed) return { settled: false, error: event.error };
         if (!committed) {
@@ -189,9 +203,10 @@ export class ModelRouter {
           for (const earlier of held) output.push(earlier);
           continue;
         }
+        if (event.type === "error") failed = event.error;
         output.push(event);
       }
-      if (committed) return { settled: true };
+      if (committed) return { settled: true, failed };
       return {
         settled: false,
         error: failureMessage(label, "stream ended without a response"),
@@ -208,7 +223,7 @@ export class ModelRouter {
         reason: message.stopReason === "aborted" ? "aborted" : "error",
         error: message,
       });
-      return { settled: true };
+      return { settled: true, failed: message };
     }
   }
 
