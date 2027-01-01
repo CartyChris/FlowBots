@@ -16,6 +16,8 @@ function desktop(platform: string): RakazoDesktop {
     runtime: {
       choose: async () => undefined,
       showLauncher: async () => undefined,
+      stopReconnect: async () => undefined,
+      copyDiagnostics: async () => undefined,
     },
     dialog: {
       chooseFiles: async () => [],

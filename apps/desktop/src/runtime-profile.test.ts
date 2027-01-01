@@ -86,6 +86,25 @@ describe("desktop runtime profiles", () => {
     expect(output).toMatch(/data-runtime-mode=["']remote["']/);
   });
 
+  test("launcher lists recent servers and the one it is waiting for, with addresses escaped", () => {
+    const output = profile.runtimeLauncherHtml("Could not reach it", {
+      recentServers: [{ mode: "remote", serverUrl: 'https://a.example/"><script>x' }],
+      reconnecting: { mode: "remote", serverUrl: "https://b.example" },
+    });
+    expect(output).toContain("Recent servers");
+    expect(output).toContain("https://a.example/&quot;&gt;&lt;script&gt;x");
+    expect(output).not.toContain('"><script>x');
+    expect(output).toContain("Waiting for https://b.example");
+    expect(output).toContain("Copy Diagnostics");
+  });
+
+  test("launcher without history or a failed server shows neither section", () => {
+    const output = profile.runtimeLauncherHtml();
+    expect(output).not.toContain("Recent servers");
+    expect(output).not.toContain("Waiting for");
+    expect(output).toContain("Copy Diagnostics");
+  });
+
   test("launcher invokes only the hardened runtime.choose preload bridge", () => {
     const html = required<(error?: string) => string>("runtimeLauncherHtml");
     if (!html) return;

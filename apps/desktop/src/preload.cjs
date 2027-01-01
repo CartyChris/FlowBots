@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("rakazoDesktop", {
   runtime: {
     choose: (profile) => ipcRenderer.invoke("desktop.runtime.choose", profile),
     showLauncher: () => ipcRenderer.invoke("desktop.runtime.showLauncher"),
+    stopReconnect: () => ipcRenderer.invoke("desktop.runtime.stopReconnect"),
+    copyDiagnostics: () => ipcRenderer.invoke("desktop.runtime.copyDiagnostics"),
   },
   dialog: {
     chooseFiles: () => ipcRenderer.invoke("desktop.dialog.chooseFiles"),

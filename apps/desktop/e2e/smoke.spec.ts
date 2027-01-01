@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
@@ -49,7 +51,12 @@ test("launches the runtime chooser with a narrow privileged bridge and isolated 
 
     expect(renderer.bridgeKeys).toEqual(["dialog", "platform", "runtime", "terminal", "window"]);
     expect(renderer.windowKeys).toEqual(["close", "minimize", "state", "toggleMaximize"]);
-    expect(renderer.runtimeKeys).toEqual(["choose", "showLauncher"]);
+    expect(renderer.runtimeKeys).toEqual([
+      "choose",
+      "copyDiagnostics",
+      "showLauncher",
+      "stopReconnect",
+    ]);
     expect(renderer.dialogKeys).toEqual(["chooseFiles", "chooseWorkspace"]);
     expect(renderer.terminalKeys).toEqual([
       "close",
@@ -93,6 +100,62 @@ test("launches the runtime chooser with a narrow privileged bridge and isolated 
     });
   } finally {
     await app.close();
+    rmSync(configHome, { recursive: true, force: true });
+  }
+});
+
+test("waits for an unreachable server, reconnects by itself, and remembers it", async () => {
+  const configHome = mkdtempSync(path.join(os.tmpdir(), "flowbots-electron-reconnect-"));
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    response.setHeader("content-type", "text/html");
+    response.end("<!doctype html><title>Server is back</title><p>Server is back</p>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  const serverUrl = `http://127.0.0.1:${port}`;
+
+  const args = process.platform === "linux" && process.env.CI ? ["--no-sandbox", "."] : ["."];
+  const app = await electron.launch({
+    args,
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: { ...process.env, XDG_CONFIG_HOME: configHome },
+  });
+
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole("button", { name: /^Remote/ }).click();
+    await page.getByLabel("Remote FlowBots server URL").fill(serverUrl);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText(`Waiting for ${serverUrl}`)).toBeVisible();
+
+    await page.getByRole("button", { name: "Copy Diagnostics" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    expect(copied).toContain(`Server: ${serverUrl}`);
+    expect(copied).toContain("Auto-reconnect: on");
+
+    await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+    await expect(page).toHaveTitle("Server is back", { timeout: 20_000 });
+    // Reconnecting only opens the page. It must not call anything that could start agent work.
+    expect(requests.filter((entry) => !/^GET \/(favicon\.ico)?$/.test(entry))).toEqual([]);
+
+    await app.evaluate(({ BrowserWindow, Menu }) => {
+      const items = Menu.getApplicationMenu()?.items.flatMap((item) => item.submenu?.items ?? []);
+      items
+        ?.find((item) => item.label === "Runtime…")
+        ?.click(undefined, BrowserWindow.getAllWindows()[0]);
+    });
+    await expect(page.getByRole("heading", { name: "Recent servers" })).toBeVisible();
+    await expect(page.getByText("Waiting for")).toHaveCount(0);
+    await page.getByRole("button", { name: `${serverUrl} Remote` }).click();
+    await expect(page).toHaveTitle("Server is back");
+  } finally {
+    await app.close();
+    server.closeAllConnections();
+    server.close();
     rmSync(configHome, { recursive: true, force: true });
   }
 });

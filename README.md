@@ -131,6 +131,8 @@ pnpm --filter @rakazo/desktop dev
 
 On first launch FlowBots shows the runtime chooser. Pick **Lite** for the self-contained local mode, **Full Local** to connect to an already-running full local stack, or **Remote** for a trusted server. The choice is persisted and can be changed later from **FlowBots → Runtime…** (`Cmd+,` on macOS).
 
+The chooser lists the last five servers you connected to. If a Full Local or Remote server doesn't answer, FlowBots checks it every five seconds and opens it when it is back; **Stop waiting** ends that. Checking and reconnecting only open the page: they never start Lite or an agent turn. **Copy Diagnostics** puts the app version, mode, server address, and last error on the clipboard for a bug report.
+
 Native red / yellow / green buttons close, minimize, and zoom the window. Host-terminal IPC is available only to the exact active loopback FlowBots runtime origin; Remote web content cannot invoke the desktop host terminal bridge.
 
 Packaged macOS installer:
